@@ -6,6 +6,7 @@ import globals from "globals";
 export default defineConfig([
   globalIgnores([
     "node_modules/**",
+    "dist/**",
     "main.js",
     "tests/**",
     ".agent-history/**",

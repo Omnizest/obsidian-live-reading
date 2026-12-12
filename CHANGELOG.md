@@ -2,6 +2,13 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.1] - 2026-12-12
+
+### Fixed
+- **Status bar editor mode popup menu**: Reliably detects and patches Obsidian's status bar mode menu (including popout windows and theme-customized icons) so the checkmark (`✓`) stays on **Reading view** while Live Reading is active.
+- **Mode switching lock-up prevention**: Clicking **Live Preview** or **Source mode** in the status bar menu now cleanly exits Live Reading into the chosen mode without getting stuck, while `Alt+Click` on **Reading view** opens Obsidian's native Reading View.
+- **Menu isolation**: Prevents touching unrelated larger menus such as the tab **More options (`...`)** menu.
+
 ## [1.0.0] - 2026-12-12
 
 ### Added
