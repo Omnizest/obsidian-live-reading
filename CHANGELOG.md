@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to **Live Reading** will be documented in this file.
+
+## [1.0.0] - 2026-12-12
+
+### Added
+- **Unified Reading Mode powered by Live Preview**: Keeps Reading Mode on the exact same CodeMirror 6 Live Preview renderer for 100% visual consistency and zero layout shift.
+- **Native Toggle Takeover**: Intercepts Obsidian's top-right Reading/Editing button, `Ctrl/Cmd+E` (`markdown:toggle-preview`), bottom-right status bar mode switcher, and default Reading View tabs.
+- **Native UI Sync**: Automatically updates both the top-right header button and bottom-right status bar icon/popup menu checkmark while in Live Reading.
+- **Source Mode Memory & Direct Switching**: Remembers when Reading Mode was entered from Source Mode (`Ctrl/Cmd+E` returns to Source Mode), and supports switching directly from Live Reading to Source Mode anytime.
+- **Zero Syntax Reveal & Strict Read-Only**: Parks the CM6 cursor safely away from syntax nodes and blocks pointer selection/editing transactions while preserving native browser text selection & `Ctrl/Cmd+C` copy.
+- **Reading-Friendly Interactions**:
+  - Single left-click opens wikilinks, Markdown links (including balanced parentheses and `<angle brackets>`), external URLs, and tags (`Ctrl/Cmd+Click` or middle-click for new tab).
+  - Task list checkboxes (`- [ ]` / `- [x]` and custom statuses, including inside Callouts) remain clickable without moving the cursor or revealing syntax.
+  - Heading/list/Callout folding, copy-code buttons, Outline jumps, and `Ctrl/Cmd+F` search all work seamlessly.
+  - Edit-only controls (`</>` block edit buttons, table row/col add & drag handles, cursor, active-line highlight) are hidden, and the inline note title is locked.
+- **Flexible Scope & Escape Hatch**: Per-tab (Obsidian style) or global (Morz style) toggle scope, plus `Live Reading: Open in native Reading View` (or `Alt+Click` on the toggle button) whenever Obsidian's original HTML Reading View is needed.

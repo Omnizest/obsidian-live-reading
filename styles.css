@@ -1,0 +1,116 @@
+/* ==========================================================================
+   Live Reading — Zero-Shift Reading Mode powered by Live Preview
+   Never changes typography, margins, padding, or layout of Live Preview;
+   only strips edit-mode artifacts so Reading Mode looks 100% identical.
+   ========================================================================== */
+
+/* 1. Hide caret, drop cursor, and active-line highlight */
+.is-live-reading .cm-cursorLayer,
+.is-live-reading .cm-dropCursor {
+  display: none !important;
+}
+
+.is-live-reading .cm-content,
+.is-live-reading .cm-content *,
+.is-live-reading .inline-title[data-live-reading-locked="true"] {
+  caret-color: transparent !important;
+}
+
+.is-live-reading .cm-line.cm-active,
+.is-live-reading .cm-activeLine,
+.is-live-reading .cm-activeLineGutter {
+  background-color: transparent !important;
+}
+
+/* Preserve smooth native text selection for copying */
+.is-live-reading .cm-content {
+  cursor: default;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.is-live-reading .cm-line {
+  cursor: text;
+}
+
+.is-live-reading .inline-title[data-live-reading-locked="true"] {
+  cursor: default;
+}
+
+/* Prevent nested table cell sub-editors from showing focus rings or edit carets */
+.is-live-reading .cm-table-widget .table-cell-wrapper,
+.is-live-reading .cm-table-widget .cm-editor,
+.is-live-reading .cm-table-widget .cm-content {
+  caret-color: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* 2. Hide edit-only affordances (hover edit buttons, table handles, property editors) */
+.is-live-reading.live-reading-hide-controls .edit-block-button,
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-btn,
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-btn,
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-add-row-btn,
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-add-col-btn,
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-drag-handle,
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-drag-handle,
+.is-live-reading.live-reading-hide-controls .metadata-add-button,
+.is-live-reading.live-reading-hide-controls .multi-select-pill-remove-button {
+  display: none !important;
+}
+
+/* 3. Single-click links cursor affordance */
+.is-live-reading.live-reading-single-click-links .cm-hmd-internal-link,
+.is-live-reading.live-reading-single-click-links .cm-link,
+.is-live-reading.live-reading-single-click-links .cm-url,
+.is-live-reading.live-reading-single-click-links .cm-hashtag,
+.is-live-reading.live-reading-single-click-links a.internal-link,
+.is-live-reading.live-reading-single-click-links a.external-link,
+.is-live-reading.live-reading-single-click-links a.tag {
+  cursor: pointer !important;
+}
+
+/* 4. Task checkboxes cursor affordance */
+.is-live-reading.live-reading-allow-checkbox input.task-list-item-checkbox {
+  cursor: pointer;
+}
+
+.is-live-reading:not(.live-reading-allow-checkbox) input.task-list-item-checkbox {
+  cursor: default;
+}
+
+/* 5. Rare fallback when a document has zero blank/plain lines at all (e.g., 1-line `# Heading`) */
+.is-live-reading.live-reading-no-safe-line .cm-formatting-header,
+.is-live-reading.live-reading-no-safe-line .cm-formatting-strong,
+.is-live-reading.live-reading-no-safe-line .cm-formatting-em,
+.is-live-reading.live-reading-no-safe-line .cm-formatting-strikethrough,
+.is-live-reading.live-reading-no-safe-line .cm-formatting-highlight,
+.is-live-reading.live-reading-no-safe-line .cm-formatting-code {
+  font-size: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* 6. Status bar indicator */
+.live-reading-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--text-accent);
+  font-weight: 500;
+}
+
+.live-reading-status-bar:hover {
+  color: var(--text-accent-hover);
+}
+
+.live-reading-status-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.live-reading-status-icon svg {
+  width: 13px;
+  height: 13px;
+}
