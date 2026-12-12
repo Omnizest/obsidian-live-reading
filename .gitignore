@@ -12,3 +12,6 @@ data.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Local AI conversation history (never push to GitHub)
+.agent-history/
