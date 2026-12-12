@@ -356,6 +356,36 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     assert.equal(isLiveReadingActive(leaf.view), false);
   });
 
+  it("REGRESSION: full mode-switching cycle (Source -> Reading -> Live Preview -> Reading -> Source) never locks up", async () => {
+    const leaf = createTab({ file: "A.md", mode: "source", source: true });
+    const view = leaf.view;
+
+    // 1. From Source mode, click Reading view in status bar menu
+    await view.setState({ file: "A.md", mode: "preview" }, { history: false });
+    assert.equal(isLiveReadingActive(view), true);
+    assert.equal(view.getState().source, false);
+
+    // 2. From Reading view, select Live Preview in status bar menu
+    await plugin.exitToLivePreview(view);
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getState().source, false);
+    assert.equal(view.getState().liveReading, undefined);
+
+    // 3. From Live Preview, click Reading view again
+    await view.setState({ file: "A.md", mode: "preview" }, { history: false });
+    assert.equal(isLiveReadingActive(view), true);
+
+    // 4. From Reading view, select Source mode in status bar menu
+    await plugin.exitToSourceMode(view);
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getState().source, true);
+    assert.equal(view.getState().liveReading, undefined);
+
+    // 5. From Source mode, click Reading view one more time
+    await view.setState({ file: "A.md", mode: "preview" }, { history: false });
+    assert.equal(isLiveReadingActive(view), true);
+  });
+
   it("cleans up all active views and prototype patches on unload()", async () => {
     const leaf = createTab({ file: "A.md", mode: "source", source: false });
     await plugin.toggleLiveReading(leaf.view);

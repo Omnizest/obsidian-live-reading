@@ -4,6 +4,7 @@ node_modules/
 # Build output (attached automatically to GitHub Releases by CI)
 main.js
 *.js.map
+dist/
 
 # Local Obsidian plugin data
 data.json

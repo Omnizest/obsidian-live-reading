@@ -18,6 +18,13 @@ import {
   LiveReadingSettingTab,
   LiveReadingSettings,
 } from "./settings";
+import {
+  EDIT_ICON_SELECTOR,
+  READING_ICON_SELECTOR,
+  SOURCE_ICON_SELECTOR,
+  TOGGLE_BTN_ICON_SELECTOR,
+  patchEditorModeMenu,
+} from "./menu-patcher";
 
 interface LeafReadingRecord {
   active: boolean;
@@ -49,11 +56,20 @@ interface InternalApp {
   };
 }
 
-const EDIT_ICON_SELECTOR =
-  ".lucide-edit-3, .lucide-edit, .lucide-pencil, .lucide-pencil-line, .lucide-pen-line, .lucide-file-edit";
-const READING_ICON_SELECTOR =
-  ".lucide-book-open, .lucide-book-open-check";
-const TOGGLE_BTN_ICON_SELECTOR = `${READING_ICON_SELECTOR}, ${EDIT_ICON_SELECTOR}`;
+function getPrototypeMethod(
+  proto: object,
+  key: string
+): unknown {
+  let cur: object | null = proto;
+  while (cur) {
+    const desc = Object.getOwnPropertyDescriptor(cur, key);
+    if (desc && typeof desc.value === "function") {
+      return desc.value;
+    }
+    cur = Object.getPrototypeOf(cur) as object | null;
+  }
+  return undefined;
+}
 
 export default class LiveReadingPlugin extends Plugin {
   settings: LiveReadingSettings = { ...DEFAULT_SETTINGS };
@@ -74,6 +90,8 @@ export default class LiveReadingPlugin extends Plugin {
 
   private statusBarEl: HTMLElement | null = null;
   private nativeStatusObserver: MutationObserver | null = null;
+  private menuObservers: MutationObserver[] = [];
+  private observedMenuDocs = new WeakSet<Document>();
   private savedNativeStatusIconNode: Node | null = null;
   private updatingNativeStatus = false;
 
@@ -158,6 +176,15 @@ export default class LiveReadingPlugin extends Plugin {
       })
     );
 
+    // Observe newly opened popout windows so editor mode menus work there too.
+    this.registerEvent(
+      this.app.workspace.on("window-open", (_workspaceWindow, win) => {
+        if (win?.document) {
+          this.observeMenusInDocument(win.document);
+        }
+      })
+    );
+
     // Patch native `markdown:toggle-preview` command once layout is ready.
     this.app.workspace.onLayoutReady(() => {
       this.patchTogglePreviewCommand();
@@ -168,11 +195,16 @@ export default class LiveReadingPlugin extends Plugin {
   }
 
   onunload(): void {
-    // 0. Disconnect native status bar observer and restore original icon.
+    // 0. Disconnect native status bar & menu observers and restore original icon.
     if (this.nativeStatusObserver) {
       this.nativeStatusObserver.disconnect();
       this.nativeStatusObserver = null;
     }
+    for (const observer of this.menuObservers) {
+      observer.disconnect();
+    }
+    this.menuObservers = [];
+    this.observedMenuDocs = new WeakSet<Document>();
     this.restoreNativeEditorStatusBar();
 
     // 1. Restore MarkdownView prototype patches.
@@ -248,18 +280,19 @@ export default class LiveReadingPlugin extends Plugin {
   }
 
   private getNativeEditorStatusItem(): HTMLElement | null {
-    const direct = document.querySelector<HTMLElement>(
+    const doc = activeDocument;
+    const direct = doc.querySelector<HTMLElement>(
       ".status-bar .status-bar-item.plugin-editor-status"
     );
     if (direct) return direct;
 
-    const marked = document.querySelector<HTMLElement>(
+    const marked = doc.querySelector<HTMLElement>(
       '.status-bar .status-bar-item[data-live-reading-native-status="true"]'
     );
     if (marked) return marked;
 
     const items = Array.from(
-      document.querySelectorAll<HTMLElement>(
+      doc.querySelectorAll<HTMLElement>(
         ".status-bar .status-bar-item.mod-clickable"
       )
     );
@@ -267,7 +300,7 @@ export default class LiveReadingPlugin extends Plugin {
       if (item.classList.contains("live-reading-status-bar")) continue;
       if (
         item.querySelector(
-          `${TOGGLE_BTN_ICON_SELECTOR}, .lucide-code-2, .lucide-code, .lucide-code-xml`
+          `${TOGGLE_BTN_ICON_SELECTOR}, ${SOURCE_ICON_SELECTOR}`
         )
       ) {
         item.dataset.liveReadingNativeStatus = "true";
@@ -285,9 +318,11 @@ export default class LiveReadingPlugin extends Plugin {
   }
 
   private setupNativeStatusBarSync(): void {
+    const doc = activeDocument;
+
     // Watch the status bar so if Obsidian resets `.plugin-editor-status` back to the Live Preview
     // icon while the active tab is in Live Reading, we immediately keep it as `book-open`.
-    const statusBar = document.querySelector<HTMLElement>(".status-bar");
+    const statusBar = doc.querySelector<HTMLElement>(".status-bar");
     if (statusBar && !this.nativeStatusObserver) {
       this.nativeStatusObserver = new MutationObserver(() => {
         if (this.updatingNativeStatus) return;
@@ -304,24 +339,74 @@ export default class LiveReadingPlugin extends Plugin {
       });
     }
 
-    // Intercept clicks on Obsidian's native status bar mode switcher to fix the popup menu
-    // checkmark and allow clicking "Live Preview" in that menu to exit Live Reading.
-    this.registerDomEvent(
-      activeDocument,
-      "click",
-      (evt: MouseEvent) => {
-        const target = evt.target;
-        if (!(target instanceof Element)) return;
-        const nativeItem = this.getNativeEditorStatusItem();
-        if (!nativeItem || !nativeItem.contains(target)) return;
+    // Persistently watch `body` for newly mounted `.menu` elements so the editor mode popup menu
+    // ALWAYS has its checkmark moved to Reading view and its items hooked, regardless of whether
+    // it was opened via mousedown, click, keyboard, or a custom theme/status bar button.
+    this.observeMenusInDocument(doc);
+  }
 
-        const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-        if (!activeView || !this.isLeafActive(activeView.leaf)) return;
+  private observeMenusInDocument(doc: Document): void {
+    if (!doc?.body || this.observedMenuDocs.has(doc)) return;
+    this.observedMenuDocs.add(doc);
 
-        this.watchAndPatchStatusModeMenu(activeView);
+    if (typeof MutationObserver === "undefined") return;
+
+    const observer = new MutationObserver((mutations) => {
+      const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+      if (!activeView || !this.isLeafActive(activeView.leaf)) return;
+
+      for (const mutation of mutations) {
+        for (const node of Array.from(mutation.addedNodes)) {
+          if (node.nodeType !== 1) continue;
+          const el = node as HTMLElement;
+          if (el.classList.contains("menu")) {
+            this.patchMenuWithRetries(el, activeView);
+          } else {
+            const nestedMenus = el.querySelectorAll<HTMLElement>(".menu");
+            for (const nested of Array.from(nestedMenus)) {
+              this.patchMenuWithRetries(nested, activeView);
+            }
+          }
+        }
+      }
+    });
+
+    observer.observe(doc.body, { childList: true });
+    this.menuObservers.push(observer);
+  }
+
+  private patchMenuWithRetries(
+    menu: HTMLElement,
+    activeView: MarkdownView
+  ): void {
+    const callbacks = {
+      onSelectLivePreview: () => {
+        void this.exitToLivePreview(activeView);
       },
-      true
-    );
+      onSelectSourceMode: () => {
+        void this.exitToSourceMode(activeView);
+      },
+      onSelectNativeReading: () => {
+        void this.openInNativeReadingView(activeView);
+      },
+    };
+
+    if (patchEditorModeMenu(menu, callbacks)) {
+      return;
+    }
+
+    // If Obsidian appended an empty `.menu` shell and populates `.menu-item` children right after,
+    // retry on the next microtask and animation frame.
+    queueMicrotask(() => {
+      if (!menu.isConnected || !this.isLeafActive(activeView.leaf)) return;
+      if (patchEditorModeMenu(menu, callbacks)) return;
+
+      const win = menu.ownerDocument?.defaultView ?? window;
+      win.requestAnimationFrame(() => {
+        if (!menu.isConnected || !this.isLeafActive(activeView.leaf)) return;
+        patchEditorModeMenu(menu, callbacks);
+      });
+    });
   }
 
   private syncNativeEditorStatusBar(
@@ -383,7 +468,7 @@ export default class LiveReadingPlugin extends Plugin {
         ? (this.origGetState.call(activeView) as MarkdownViewState)
         : (activeView.getState() as MarkdownViewState);
       if (rawState.source === true) {
-        if (!iconHost.querySelector(".lucide-code-2, .lucide-code, .lucide-code-xml")) {
+        if (!iconHost.querySelector(SOURCE_ICON_SELECTOR)) {
           setIcon(iconHost, "code-2");
         }
         return;
@@ -396,118 +481,6 @@ export default class LiveReadingPlugin extends Plugin {
     } else {
       setIcon(iconHost, "edit-3");
     }
-  }
-
-  /**
-   * Patches the popup menu opened by `.status-bar-item.plugin-editor-status` while in Live Reading:
-   * - Moves the checkmark (`✓`) from "Live Preview" to "Reading view".
-   * - Makes clicking "Live Preview" cleanly exit Live Reading back to Live Preview.
-   * - Makes clicking "Reading view" stay in Live Reading (or Alt+Click for native Reading View).
-   */
-  private watchAndPatchStatusModeMenu(activeView: MarkdownView): void {
-    const doc = activeDocument;
-    const tryPatch = (menu: Element): boolean => {
-      if (!menu.instanceOf(HTMLElement) || !menu.classList.contains("menu")) {
-        return false;
-      }
-      if (menu.dataset.liveReadingPatched === "true") {
-        return true;
-      }
-
-      const items = Array.from(menu.querySelectorAll<HTMLElement>(".menu-item"));
-      const readingItem = items.find(
-        (el) => el.querySelector(READING_ICON_SELECTOR) !== null
-      );
-      const livePreviewItem = items.find(
-        (el) => el.querySelector(EDIT_ICON_SELECTOR) !== null
-      );
-
-      if (!readingItem || !livePreviewItem) {
-        return false;
-      }
-
-      menu.dataset.liveReadingPatched = "true";
-
-      // 1. Move checkmark icon from Live Preview item to Reading View item.
-      const checkSvg = livePreviewItem.querySelector(".lucide-check");
-      const checkNode =
-        livePreviewItem.querySelector<HTMLElement>(".menu-item-icon.mod-checked") ??
-        (checkSvg
-          ? Array.from(livePreviewItem.children).find(
-              (child) => child === checkSvg || child.contains(checkSvg)
-            )
-          : undefined);
-      if (checkNode) {
-        readingItem.appendChild(checkNode);
-      }
-      if (livePreviewItem.classList.contains("is-checked")) {
-        livePreviewItem.removeClass("is-checked");
-        readingItem.addClass("is-checked");
-      }
-
-      const closeMenu = () => {
-        // Trigger Obsidian's own Escape handler to cleanly close the Menu instance, then ensure DOM removal.
-        doc.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
-        );
-        if (menu.isConnected) {
-          menu.remove();
-        }
-      };
-
-      // 2. Clicking "Live Preview" exits Live Reading back into Live Preview (even if entered from Source Mode).
-      livePreviewItem.addEventListener(
-        "click",
-        (evt: MouseEvent) => {
-          evt.preventDefault();
-          evt.stopPropagation();
-          evt.stopImmediatePropagation();
-          closeMenu();
-
-          const rec = this.getOrCreateRecord(activeView.leaf);
-          rec.previousSourceMode = false;
-          void this.toggleLiveReading(activeView);
-        },
-        true
-      );
-
-      // 3. Clicking "Reading view" keeps Live Reading (Alt+Click opens native Reading View).
-      readingItem.addEventListener(
-        "click",
-        (evt: MouseEvent) => {
-          evt.preventDefault();
-          evt.stopPropagation();
-          evt.stopImmediatePropagation();
-          closeMenu();
-
-          if (evt.altKey) {
-            void this.openInNativeReadingView(activeView);
-          }
-        },
-        true
-      );
-
-      return true;
-    };
-
-    // Check if menu is already mounted synchronously.
-    for (const existing of Array.from(doc.body.querySelectorAll(".menu"))) {
-      if (tryPatch(existing)) return;
-    }
-
-    // Otherwise observe briefly until Obsidian appends the `.menu` to `activeDocument.body`.
-    const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        for (const node of Array.from(mutation.addedNodes)) {
-          if (node.instanceOf(Element) && tryPatch(node)) {
-            observer.disconnect();
-            return;
-          }
-        }
-      }
-    });
-    observer.observe(doc.body, { childList: true });
-    window.setTimeout(() => observer.disconnect(), 400);
   }
 
   private isLeafActive(leaf: WorkspaceLeaf): boolean {
@@ -575,16 +548,16 @@ export default class LiveReadingPlugin extends Plugin {
   }
 
   private patchMarkdownViewState(): void {
-    const origSetState = Object.getOwnPropertyDescriptor(
+    const origSetState = getPrototypeMethod(
       MarkdownView.prototype,
       "setState"
-    )?.value as
+    ) as
       | ((this: MarkdownView, state: unknown, result: ViewStateResult) => Promise<void>)
       | undefined;
-    const origGetState = Object.getOwnPropertyDescriptor(
+    const origGetState = getPrototypeMethod(
       MarkdownView.prototype,
       "getState"
-    )?.value as ((this: MarkdownView) => Record<string, unknown>) | undefined;
+    ) as ((this: MarkdownView) => Record<string, unknown>) | undefined;
 
     if (!origSetState || !origGetState) return;
 
@@ -820,6 +793,56 @@ export default class LiveReadingPlugin extends Plugin {
     this.updateStatusBar();
   }
 
+  async exitToLivePreview(view: MarkdownView): Promise<void> {
+    const leaf = view.leaf;
+    const rec = this.getOrCreateRecord(leaf);
+    rec.previousSourceMode = false;
+
+    if (this.settings.scope === "global") {
+      this.globalReadingActive = false;
+      this.syncGlobalMode(false, leaf);
+    }
+
+    this.deactivateLiveReadingOnView(view, true);
+
+    const rawState = this.origGetState
+      ? (this.origGetState.call(view) as MarkdownViewState)
+      : (view.getState() as MarkdownViewState);
+    if (rawState.mode !== "source" || rawState.source === true) {
+      await this.runInternalSetState(view, {
+        ...rawState,
+        mode: "source",
+        source: false,
+      });
+    }
+
+    this.updateStatusBar();
+  }
+
+  async exitToSourceMode(view: MarkdownView): Promise<void> {
+    const leaf = view.leaf;
+    const rec = this.getOrCreateRecord(leaf);
+    rec.previousSourceMode = false;
+
+    if (this.settings.scope === "global") {
+      this.globalReadingActive = false;
+      this.syncGlobalMode(false, leaf);
+    }
+
+    this.deactivateLiveReadingOnView(view, true);
+
+    const rawState = this.origGetState
+      ? (this.origGetState.call(view) as MarkdownViewState)
+      : (view.getState() as MarkdownViewState);
+    await this.runInternalSetState(view, {
+      ...rawState,
+      mode: "source",
+      source: true,
+    });
+
+    this.updateStatusBar();
+  }
+
   private syncGlobalMode(enabled: boolean, skipLeaf?: WorkspaceLeaf): void {
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (leaf === skipLeaf) return;
@@ -938,6 +961,10 @@ export default class LiveReadingPlugin extends Plugin {
 
     this.applyViewClasses(view, true, !hasSafePosition);
     this.syncHeaderToggleButton(view, true);
+    const ownerDoc = view.containerEl?.ownerDocument;
+    if (ownerDoc) {
+      this.observeMenusInDocument(ownerDoc);
+    }
 
     // Re-sync after a tick in case Obsidian asynchronously finishes mounting CM6/header buttons.
     window.setTimeout(() => {
