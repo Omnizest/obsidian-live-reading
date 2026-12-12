@@ -33,6 +33,12 @@ jobs:
       - name: Build plugin
         run: npm run build
 
+      - name: Package plugin zip
+        run: |
+          mkdir -p dist/live-reading
+          cp main.js manifest.json styles.css dist/live-reading/
+          (cd dist && zip -r "../live-reading-${{ github.ref_name }}.zip" live-reading)
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -40,6 +46,7 @@ jobs:
           name: ${{ github.ref_name }}
           generate_release_notes: true
           files: |
+            live-reading-${{ github.ref_name }}.zip
             main.js
             manifest.json
             styles.css

@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-1.5.0%2B-purple.svg)](https://obsidian.md)
 
-Live Reading renders Obsidian's reading view using the exact same CodeMirror 6 Live Preview engine, giving you 100% visual consistency, zero layout shift, and read-only browsing without revealing Markdown syntax.
+> Live Reading renders Obsidian's reading view using the exact same CodeMirror 6 Live Preview engine, giving you 100% visual consistency, zero layout shift, and read-only browsing without revealing Markdown syntax.
 
 ---
 
@@ -43,10 +43,9 @@ Inspired by **Morz**'s unified single-pipeline architecture, **Live Reading** ke
 2. Search for **Live Reading**, then click **Install** and **Enable**.
 
 ### From GitHub Releases (manual)
-1. Download `main.js`, `manifest.json`, and `styles.css` from the latest [GitHub Release](https://github.com/Omnizest/obsidian-live-reading/releases).
-2. Create `<YourVault>/.obsidian/plugins/live-reading/`.
-3. Copy the three files into that folder.
-4. Reload plugins in **Settings → Community plugins** and enable **Live Reading**.
+1. Download `live-reading-<version>.zip` from the latest [GitHub Release](https://github.com/Omnizest/obsidian-live-reading/releases).
+2. Extract the archive directly into `<YourVault>/.obsidian/plugins/` (so it creates `<YourVault>/.obsidian/plugins/live-reading/`).
+3. Reload plugins in **Settings → Community plugins** and enable **Live Reading**.
 
 ### Via BRAT
 1. Install the **BRAT** plugin from Obsidian Community Plugins.

@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Obsidian](https://img.shields.io/badge/Obsidian-1.5.0%2B-purple.svg)](https://obsidian.md)
 
-**Live Reading** 让 Obsidian 的阅读视图直接复用实时阅览（Live Preview）的 CodeMirror 6 渲染引擎，实现 100% 样式一致、零排版跳动、纯净只读且点击不露 Markdown 源码。
+> **Live Reading** 让 Obsidian 的阅读视图直接复用实时阅览（Live Preview）的 CodeMirror 6 渲染引擎，实现 100% 样式一致、零排版跳动、纯净只读且点击不露 Markdown 源码。
 
 ---
 
@@ -43,10 +43,9 @@
 2. 搜索 **Live Reading**，点击安装并启用。
 
 ### 方式二：通过 GitHub Releases 手动安装
-1. 前往最新 [GitHub Release](https://github.com/Omnizest/obsidian-live-reading/releases) 下载 `main.js`、`manifest.json` 和 `styles.css`。
-2. 在库目录下创建 `<你的库>/.obsidian/plugins/live-reading/` 文件夹。
-3. 将上述 3 个文件放入该文件夹。
-4. 在 Obsidian 中打开 **设置 → 第三方插件**，刷新后开启 **Live Reading**。
+1. 前往最新 [GitHub Release](https://github.com/Omnizest/obsidian-live-reading/releases) 下载 `live-reading-<版本号>.zip` 压缩包。
+2. 直接解压到 `<你的库>/.obsidian/plugins/` 目录下（解压后会得到 `live-reading/` 文件夹，内含 `main.js`、`manifest.json` 和 `styles.css`）。
+3. 在 Obsidian 中打开 **设置 → 第三方插件**，刷新后开启 **Live Reading**。
 
 ### 方式三：通过 BRAT 安装
 1. 在 Obsidian 社区插件市场安装 **BRAT** 插件。
