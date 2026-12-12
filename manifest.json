@@ -3,7 +3,7 @@
   "name": "Live Reading",
   "version": "1.0.0",
   "minAppVersion": "1.5.0",
-  "description": "Keep Reading Mode 100% consistent with Live Preview — zero layout shift, read-only browsing without revealing Markdown syntax.",
+  "description": "Render reading view using Live Preview for identical Markdown styling, zero layout shift, and read-only browsing without revealing syntax.",
   "author": "Omnizest",
   "authorUrl": "https://github.com/Omnizest",
   "isDesktopOnly": false

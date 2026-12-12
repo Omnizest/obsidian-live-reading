@@ -25,6 +25,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint (Obsidian review guidelines)
+        run: npm run lint
+
       - name: Run tests
         run: npm test
 

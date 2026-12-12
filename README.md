@@ -32,14 +32,14 @@ Inspired by **Morz**'s unified single-pipeline design, **Live Reading** keeps Re
 | **Native Selection & Copy** | Drag-select any text across headings, tables, callouts, and code blocks and press `Ctrl/Cmd+C` without unfolding syntax. |
 | **Outline & Search Support** | Clicking Outline headings or jumping to `Ctrl/Cmd+F` matches scrolls smoothly without revealing `#` syntax. |
 | **Tab or Global Scope** | Per-tab by default (Obsidian style), or toggle all open Markdown tabs together (Morz style). |
-| **Native Escape Hatch** | Run **Live Reading: Open in native Reading View** (or `Alt+Click` the top-right pencil button) whenever you need Obsidian's original HTML Reading View. |
+| **Native Escape Hatch** | Run **Live Reading: Open in native reading view** (or `Alt+Click` the top-right pencil button) whenever you need Obsidian's original HTML reading view. |
 
 ---
 
 ## Installation / 安装方式
 
 ### Option 1: From GitHub Releases (Manual)
-1. Download `main.js`, `manifest.json`, and `styles.css` from the latest [GitHub Release](../../releases).
+1. Download `main.js`, `manifest.json`, and `styles.css` from the latest [GitHub Release](https://github.com/Omnizest/obsidian-live-reading/releases).
 2. Create a folder `<YourVault>/.obsidian/plugins/live-reading/`.
 3. Copy the three files into that folder.
 4. In Obsidian, go to **Settings → Community plugins**, reload plugins, and enable **Live Reading**.
@@ -63,7 +63,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 ## Usage & Shortcuts / 使用说明
 
 - **`Ctrl/Cmd + E`** or **Top-right book/pencil icon** or **Bottom-right status bar menu**: Toggle **Live Reading** on/off.
-- **`Alt + Click`** on the top-right pencil icon (or Command Palette → `Live Reading: Open in native Reading View`): Open the current tab in Obsidian's native HTML Reading View.
+- **`Alt + Click`** on the top-right pencil icon (or Command Palette → `Live Reading: Open in native reading view`): Open the current tab in Obsidian's native HTML reading view.
 - **`Left-click` on a link**: Open in current tab.
 - **`Ctrl/Cmd + Click` or `Middle-click` on a link**: Open in a new tab.
 - **`Space` / `Shift + Space`**: Smooth page scroll down / up.
@@ -96,6 +96,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 ```bash
 npm install
 npm run typecheck   # TypeScript strict type checking
+npm run lint        # Obsidian official ESLint review checks
 npm test            # Run automated unit & regression tests (36+ cases)
 npm run build       # Build production main.js bundle
 npm run dev         # Watch mode for active development

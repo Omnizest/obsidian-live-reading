@@ -145,9 +145,8 @@ export class LiveReadingDomController {
     handler: (evt: HTMLElementEventMap[K]) => void,
     capture: boolean
   ): void {
-    const bound = handler.bind(this) as EventListener;
-    el.addEventListener(type, bound, capture);
-    this.cleanups.push(() => el.removeEventListener(type, bound, capture));
+    el.addEventListener(type, handler, capture);
+    this.cleanups.push(() => el.removeEventListener(type, handler, capture));
   }
 
   private getCmView(): EditorView | null {
@@ -189,7 +188,7 @@ export class LiveReadingDomController {
 
   private isCheckbox(target: Element): HTMLInputElement | null {
     if (
-      target instanceof HTMLInputElement &&
+      target.instanceOf(HTMLInputElement) &&
       target.type === "checkbox" &&
       target.classList.contains("task-list-item-checkbox")
     ) {
@@ -198,7 +197,7 @@ export class LiveReadingDomController {
     return null;
   }
 
-  private onMouseDown(evt: MouseEvent): void {
+  private onMouseDown = (evt: MouseEvent): void => {
     const target = evt.target;
     if (!(target instanceof Element)) return;
 
@@ -257,9 +256,9 @@ export class LiveReadingDomController {
     // Stop propagation so CM6 / Obsidian widgets do NOT focus or unfold Markdown syntax,
     // while NOT calling preventDefault() so native browser text selection works smoothly!
     evt.stopPropagation();
-  }
+  };
 
-  private onDoubleClick(evt: MouseEvent): void {
+  private onDoubleClick = (evt: MouseEvent): void => {
     const target = evt.target;
     if (!(target instanceof Element)) return;
     if (!this.isInsideEditorContent(target)) return;
@@ -267,9 +266,9 @@ export class LiveReadingDomController {
 
     // Allow browser's native double-click word selection while blocking CM6/widget edit handlers.
     evt.stopPropagation();
-  }
+  };
 
-  private onClick(evt: MouseEvent): void {
+  private onClick = (evt: MouseEvent): void => {
     const target = evt.target;
     if (!(target instanceof Element)) return;
 
@@ -328,9 +327,9 @@ export class LiveReadingDomController {
 
     // 4. Block widget/CM6 click handlers from activating editing or unfolding syntax.
     evt.stopPropagation();
-  }
+  };
 
-  private onChange(evt: Event): void {
+  private onChange = (evt: Event): void => {
     const target = evt.target;
     if (!(target instanceof Element)) return;
     if (!this.isInsideEditorContent(target)) return;
@@ -338,9 +337,9 @@ export class LiveReadingDomController {
       // Stop Obsidian's own checkbox change listener from double-toggling or moving focus.
       evt.stopPropagation();
     }
-  }
+  };
 
-  private onAuxClick(evt: MouseEvent): void {
+  private onAuxClick = (evt: MouseEvent): void => {
     if (evt.button !== 1) return;
     const target = evt.target;
     if (!(target instanceof Element)) return;
@@ -350,9 +349,9 @@ export class LiveReadingDomController {
       evt.preventDefault();
       evt.stopPropagation();
     }
-  }
+  };
 
-  private onFocusIn(evt: FocusEvent): void {
+  private onFocusIn = (evt: FocusEvent): void => {
     const target = evt.target;
     if (!(target instanceof HTMLElement)) return;
     if (!this.isInsideEditorContent(target)) return;
@@ -364,16 +363,16 @@ export class LiveReadingDomController {
     ) {
       target.blur();
     }
-  }
+  };
 
-  private onBlockMutation(evt: Event): void {
+  private onBlockMutation = (evt: Event): void => {
     const target = evt.target;
     if (!this.isInsideEditorContent(target)) return;
     evt.preventDefault();
     evt.stopPropagation();
-  }
+  };
 
-  private onKeyDown(evt: KeyboardEvent): void {
+  private onKeyDown = (evt: KeyboardEvent): void => {
     const target = evt.target;
     if (!(target instanceof HTMLElement)) return;
 
@@ -425,7 +424,7 @@ export class LiveReadingDomController {
         return;
       }
     }
-  }
+  };
 
   private scrollByPage(ratio: number): void {
     const cm = this.getCmView();
@@ -469,7 +468,7 @@ export class LiveReadingDomController {
       const indexInCallout = checkboxes.indexOf(checkbox);
       if (indexInCallout !== -1) {
         const cmCallout = checkbox.closest(".cm-callout") ?? calloutEl;
-        let pos: number | null = null;
+        let pos: number | null;
         try {
           pos = cm.posAtDOM(cmCallout);
         } catch {
@@ -486,7 +485,7 @@ export class LiveReadingDomController {
     }
 
     // Standard Live Preview task item inside a .cm-line.
-    let pos: number | null = null;
+    let pos: number | null;
     try {
       pos = cm.posAtDOM(checkbox);
     } catch {

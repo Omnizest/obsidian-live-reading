@@ -26,7 +26,7 @@ interface LeafReadingRecord {
   domController?: LiveReadingDomController;
   headerBtnCleanup?: () => void;
   headerBtnEl?: HTMLElement;
-  originalHeaderHtml?: string;
+  originalHeaderIconNode?: Node;
   originalHeaderLabel?: string;
 }
 
@@ -64,17 +64,17 @@ export default class LiveReadingPlugin extends Plugin {
   private globalReadingActive = false;
 
   private origSetState:
-    | ((state: unknown, result: ViewStateResult) => Promise<void>)
+    | ((this: MarkdownView, state: unknown, result: ViewStateResult) => Promise<void>)
     | null = null;
-  private origGetState: (() => Record<string, unknown>) | null = null;
+  private origGetState: ((this: MarkdownView) => Record<string, unknown>) | null = null;
   private origTogglePreviewCheck:
-    | ((checking: boolean) => boolean | void)
+    | ((this: ObsidianCommand, checking: boolean) => boolean | void)
     | null = null;
   private patchedTogglePreviewCmd: ObsidianCommand | null = null;
 
   private statusBarEl: HTMLElement | null = null;
   private nativeStatusObserver: MutationObserver | null = null;
-  private savedNativeStatusHtml: string | null = null;
+  private savedNativeStatusIconNode: Node | null = null;
   private updatingNativeStatus = false;
 
   async onload(): Promise<void> {
@@ -91,8 +91,8 @@ export default class LiveReadingPlugin extends Plugin {
 
     // Register status bar indicator.
     this.statusBarEl = this.addStatusBarItem();
-    this.statusBarEl.addClass("live-reading-status-bar");
-    this.statusBarEl.setAttribute("aria-label", "Toggle Live Reading");
+    this.statusBarEl.addClass("live-reading-status-bar", "is-hidden");
+    this.statusBarEl.setAttribute("aria-label", "Toggle reading mode");
     this.registerDomEvent(this.statusBarEl, "click", () => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
       if (view) {
@@ -102,8 +102,8 @@ export default class LiveReadingPlugin extends Plugin {
 
     // Register plugin commands.
     this.addCommand({
-      id: "toggle-live-reading",
-      name: "Toggle Live Reading",
+      id: "toggle",
+      name: "Toggle reading mode",
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         if (!view) return false;
@@ -116,7 +116,7 @@ export default class LiveReadingPlugin extends Plugin {
 
     this.addCommand({
       id: "open-native-reading-view",
-      name: "Open in native Reading View (bypass Live Reading)",
+      name: "Open in native reading view",
       checkCallback: (checking) => {
         const view = this.app.workspace.getActiveViewOfType(MarkdownView);
         if (!view) return false;
@@ -177,11 +177,11 @@ export default class LiveReadingPlugin extends Plugin {
 
     // 1. Restore MarkdownView prototype patches.
     if (this.origSetState) {
-      MarkdownView.prototype.setState = this.origSetState as MarkdownView["setState"];
+      MarkdownView.prototype.setState = this.origSetState;
       this.origSetState = null;
     }
     if (this.origGetState) {
-      MarkdownView.prototype.getState = this.origGetState as MarkdownView["getState"];
+      MarkdownView.prototype.getState = this.origGetState;
       this.origGetState = null;
     }
 
@@ -201,7 +201,8 @@ export default class LiveReadingPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    const loaded = (await this.loadData()) as Partial<LiveReadingSettings> | null;
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
   }
 
   async saveSettings(): Promise<void> {
@@ -229,12 +230,12 @@ export default class LiveReadingPlugin extends Plugin {
     if (!this.statusBarEl) return;
 
     if (!this.settings.showStatusBadge || !isReading) {
-      this.statusBarEl.style.display = "none";
+      this.statusBarEl.addClass("is-hidden");
       this.statusBarEl.empty();
       return;
     }
 
-    this.statusBarEl.style.display = "inline-flex";
+    this.statusBarEl.removeClass("is-hidden");
     this.statusBarEl.empty();
     const iconSpan = this.statusBarEl.createSpan({
       cls: "live-reading-status-icon",
@@ -306,7 +307,7 @@ export default class LiveReadingPlugin extends Plugin {
     // Intercept clicks on Obsidian's native status bar mode switcher to fix the popup menu
     // checkmark and allow clicking "Live Preview" in that menu to exit Live Reading.
     this.registerDomEvent(
-      document,
+      activeDocument,
       "click",
       (evt: MouseEvent) => {
         const target = evt.target;
@@ -336,9 +337,10 @@ export default class LiveReadingPlugin extends Plugin {
       if (isReading) {
         const alreadyBook = iconHost.querySelector(READING_ICON_SELECTOR) !== null;
         if (!alreadyBook) {
-          // Save Obsidian's exact native Live Preview SVG before replacing it.
-          if (iconHost.querySelector(EDIT_ICON_SELECTOR)) {
-            this.savedNativeStatusHtml = iconHost.innerHTML;
+          // Save Obsidian's exact native Live Preview SVG node before replacing it.
+          const existingSvg = iconHost.querySelector(EDIT_ICON_SELECTOR);
+          if (existingSvg) {
+            this.savedNativeStatusIconNode = existingSvg.cloneNode(true);
           }
           setIcon(iconHost, "book-open");
         }
@@ -388,8 +390,9 @@ export default class LiveReadingPlugin extends Plugin {
       }
     }
 
-    if (this.savedNativeStatusHtml) {
-      iconHost.innerHTML = this.savedNativeStatusHtml;
+    if (this.savedNativeStatusIconNode) {
+      iconHost.empty();
+      iconHost.appendChild(this.savedNativeStatusIconNode.cloneNode(true));
     } else {
       setIcon(iconHost, "edit-3");
     }
@@ -402,8 +405,9 @@ export default class LiveReadingPlugin extends Plugin {
    * - Makes clicking "Reading view" stay in Live Reading (or Alt+Click for native Reading View).
    */
   private watchAndPatchStatusModeMenu(activeView: MarkdownView): void {
+    const doc = activeDocument;
     const tryPatch = (menu: Element): boolean => {
-      if (!(menu instanceof HTMLElement) || !menu.classList.contains("menu")) {
+      if (!menu.instanceOf(HTMLElement) || !menu.classList.contains("menu")) {
         return false;
       }
       if (menu.dataset.liveReadingPatched === "true") {
@@ -443,7 +447,7 @@ export default class LiveReadingPlugin extends Plugin {
 
       const closeMenu = () => {
         // Trigger Obsidian's own Escape handler to cleanly close the Menu instance, then ensure DOM removal.
-        document.dispatchEvent(
+        doc.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
         );
         if (menu.isConnected) {
@@ -487,22 +491,22 @@ export default class LiveReadingPlugin extends Plugin {
     };
 
     // Check if menu is already mounted synchronously.
-    for (const existing of Array.from(document.body.querySelectorAll(".menu"))) {
+    for (const existing of Array.from(doc.body.querySelectorAll(".menu"))) {
       if (tryPatch(existing)) return;
     }
 
-    // Otherwise observe briefly until Obsidian appends the `.menu` to `document.body`.
+    // Otherwise observe briefly until Obsidian appends the `.menu` to `activeDocument.body`.
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         for (const node of Array.from(mutation.addedNodes)) {
-          if (node instanceof Element && tryPatch(node)) {
+          if (node.instanceOf(Element) && tryPatch(node)) {
             observer.disconnect();
             return;
           }
         }
       }
     });
-    observer.observe(document.body, { childList: true });
+    observer.observe(doc.body, { childList: true });
     window.setTimeout(() => observer.disconnect(), 400);
   }
 
@@ -531,176 +535,223 @@ export default class LiveReadingPlugin extends Plugin {
     const cmd = commands?.["markdown:toggle-preview"];
     if (!cmd || !cmd.checkCallback) return;
 
-    const plugin = this;
-    const origCheck = cmd.checkCallback;
+    const origCheck: (this: ObsidianCommand, checking: boolean) => boolean | void =
+      cmd.checkCallback;
     this.patchedTogglePreviewCmd = cmd;
     this.origTogglePreviewCheck = origCheck;
 
-    cmd.checkCallback = function (checking: boolean): boolean | void {
-      if (!plugin.settings.takeOverNativeToggle) {
-        return origCheck.call(this, checking);
-      }
-
-      const view = plugin.app.workspace.getActiveViewOfType(MarkdownView);
-      if (!view) {
-        return origCheck.call(this, checking);
-      }
-
-      // If the user explicitly opened Native Reading View, let Obsidian toggle it back to editing.
-      if (view.getMode() === "preview") {
-        if (!checking) {
-          plugin.nativeBypassLeaves.delete(view.leaf);
-        }
-        return origCheck.call(this, checking);
-      }
-
-      if (!checking) {
-        void plugin.toggleLiveReading(view);
-      }
-      return true;
+    const handleCheck = this.handleTogglePreviewCommand.bind(this, origCheck);
+    cmd.checkCallback = function (this: ObsidianCommand, checking: boolean): boolean | void {
+      return handleCheck(this, checking);
     };
   }
 
+  private handleTogglePreviewCommand(
+    origCheck: (this: ObsidianCommand, checking: boolean) => boolean | void,
+    cmdThis: ObsidianCommand,
+    checking: boolean
+  ): boolean | void {
+    if (!this.settings.takeOverNativeToggle) {
+      return origCheck.call(cmdThis, checking);
+    }
+
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view) {
+      return origCheck.call(cmdThis, checking);
+    }
+
+    // If the user explicitly opened Native Reading View, let Obsidian toggle it back to editing.
+    if (view.getMode() === "preview") {
+      if (!checking) {
+        this.nativeBypassLeaves.delete(view.leaf);
+      }
+      return origCheck.call(cmdThis, checking);
+    }
+
+    if (!checking) {
+      void this.toggleLiveReading(view);
+    }
+    return true;
+  }
+
   private patchMarkdownViewState(): void {
-    const plugin = this;
-    const origSetState = MarkdownView.prototype.setState;
-    const origGetState = MarkdownView.prototype.getState;
+    const origSetState = Object.getOwnPropertyDescriptor(
+      MarkdownView.prototype,
+      "setState"
+    )?.value as
+      | ((this: MarkdownView, state: unknown, result: ViewStateResult) => Promise<void>)
+      | undefined;
+    const origGetState = Object.getOwnPropertyDescriptor(
+      MarkdownView.prototype,
+      "getState"
+    )?.value as ((this: MarkdownView) => Record<string, unknown>) | undefined;
+
+    if (!origSetState || !origGetState) return;
 
     this.origSetState = origSetState;
     this.origGetState = origGetState;
 
-    MarkdownView.prototype.getState = function (): Record<string, unknown> {
-      const state = origGetState.call(this) as MarkdownViewState;
-      if (plugin.isLeafActive(this.leaf)) {
-        state.liveReading = true;
-      } else if ("liveReading" in state) {
-        delete state.liveReading;
-      }
-      return state;
+    const handleGetState = this.handleInterceptedGetState.bind(this, origGetState);
+    const handleSetState = this.handleInterceptedSetState.bind(
+      this,
+      origSetState,
+      origGetState
+    );
+
+    MarkdownView.prototype.getState = function (this: MarkdownView): Record<string, unknown> {
+      return handleGetState(this);
     };
 
     MarkdownView.prototype.setState = async function (
+      this: MarkdownView,
       state: unknown,
       result: ViewStateResult
     ): Promise<void> {
-      const nextState = (state ?? {}) as MarkdownViewState;
-      const leaf = this.leaf;
-
-      // Pass through internal transitions dispatched by this plugin itself.
-      if (plugin.internalStateUpdateLeaves.has(leaf)) {
-        return origSetState.call(this, state, result);
-      }
-
-      const prevFile = this.file?.path;
-      const wasActive = plugin.isLeafActive(leaf);
-
-      // 1. Intercept requests to enter Reading Mode (`mode === "preview"`).
-      if (nextState.mode === "preview") {
-        if (
-          !plugin.settings.takeOverNativeToggle ||
-          plugin.nativeBypassLeaves.has(leaf)
-        ) {
-          if (wasActive) {
-            plugin.deactivateLiveReadingOnView(this, false);
-          }
-          await origSetState.call(this, state, result);
-          plugin.updateStatusBar();
-          return;
-        }
-
-        const currentRawState = origGetState.call(this) as MarkdownViewState;
-        const wasSourceMode =
-          !wasActive &&
-          currentRawState.mode === "source" &&
-          currentRawState.source === true;
-
-        const cmBefore = plugin.getCmView(this);
-        const rec = plugin.getOrCreateRecord(leaf);
-        if (!wasActive) {
-          rec.previousSourceMode = wasSourceMode;
-          if (cmBefore) {
-            const main = cmBefore.state.selection.main;
-            rec.savedSelection = { anchor: main.anchor, head: main.head };
-          }
-        }
-        rec.active = true;
-
-        const redirectedState: MarkdownViewState = {
-          ...nextState,
-          mode: "source",
-          source: false,
-        };
-        delete redirectedState.liveReading;
-
-        await origSetState.call(this, redirectedState, result);
-        plugin.activateLiveReadingOnView(this);
-
-        if (plugin.settings.scope === "global" && !plugin.globalReadingActive) {
-          plugin.globalReadingActive = true;
-          plugin.syncGlobalMode(true, leaf);
-        }
-
-        plugin.updateStatusBar();
-        return;
-      }
-
-      // 2. Exiting Native Reading View clears any bypass flag.
-      if (nextState.mode === "source") {
-        plugin.nativeBypassLeaves.delete(leaf);
-      }
-
-      // 3. Explicit switch to Source Mode while in Live Reading -> exit Live Reading cleanly.
-      // Must run BEFORE the `liveReading === true` restore branch because Obsidian copies
-      // existing state from `getState()` (which includes `liveReading: true`) when toggling Source Mode!
-      if (wasActive && nextState.mode === "source" && nextState.source === true) {
-        if (plugin.settings.scope === "global") {
-          plugin.globalReadingActive = false;
-        }
-        plugin.deactivateLiveReadingOnView(this, true);
-
-        const sourceState: MarkdownViewState = { ...nextState };
-        delete sourceState.liveReading;
-
-        await origSetState.call(this, sourceState, result);
-        plugin.updateStatusBar();
-        return;
-      }
-
-      // 4. Restoring a saved Live Reading leaf across Obsidian restarts.
-      if (!wasActive && nextState.liveReading === true && nextState.source !== true) {
-        const rec = plugin.getOrCreateRecord(leaf);
-        rec.active = true;
-        rec.previousSourceMode = false;
-
-        const cleanState: MarkdownViewState = {
-          ...nextState,
-          mode: "source",
-          source: false,
-        };
-        delete cleanState.liveReading;
-
-        await origSetState.call(this, cleanState, result);
-        plugin.activateLiveReadingOnView(this);
-        plugin.updateStatusBar();
-        return;
-      }
-
-      // 5. Normal state update (including opening another note inside an active Live Reading tab).
-      const forwardedState: MarkdownViewState = { ...nextState };
-      delete forwardedState.liveReading;
-      await origSetState.call(this, forwardedState, result);
-
-      if (plugin.isLeafActive(leaf) || (plugin.settings.scope === "global" && plugin.globalReadingActive)) {
-        const rec = plugin.getOrCreateRecord(leaf);
-        rec.active = true;
-        if (nextState.file && prevFile && nextState.file !== prevFile) {
-          rec.savedSelection = undefined;
-        }
-        plugin.activateLiveReadingOnView(this);
-      }
-
-      plugin.updateStatusBar();
+      return handleSetState(this, state, result);
     };
+  }
+
+  private handleInterceptedGetState(
+    origGetState: (this: MarkdownView) => Record<string, unknown>,
+    view: MarkdownView
+  ): Record<string, unknown> {
+    const state = origGetState.call(view) as MarkdownViewState;
+    if (this.isLeafActive(view.leaf)) {
+      state.liveReading = true;
+    } else if ("liveReading" in state) {
+      delete state.liveReading;
+    }
+    return state;
+  }
+
+  private async handleInterceptedSetState(
+    origSetState: (
+      this: MarkdownView,
+      state: unknown,
+      result: ViewStateResult
+    ) => Promise<void>,
+    origGetState: (this: MarkdownView) => Record<string, unknown>,
+    view: MarkdownView,
+    state: unknown,
+    result: ViewStateResult
+  ): Promise<void> {
+    const nextState = (state ?? {}) as MarkdownViewState;
+    const leaf = view.leaf;
+
+    // Pass through internal transitions dispatched by this plugin itself.
+    if (this.internalStateUpdateLeaves.has(leaf)) {
+      return origSetState.call(view, state, result);
+    }
+
+    const prevFile = view.file?.path;
+    const wasActive = this.isLeafActive(leaf);
+
+    // 1. Intercept requests to enter Reading Mode (`mode === "preview"`).
+    if (nextState.mode === "preview") {
+      if (
+        !this.settings.takeOverNativeToggle ||
+        this.nativeBypassLeaves.has(leaf)
+      ) {
+        if (wasActive) {
+          this.deactivateLiveReadingOnView(view, false);
+        }
+        await origSetState.call(view, state, result);
+        this.updateStatusBar();
+        return;
+      }
+
+      const currentRawState = origGetState.call(view) as MarkdownViewState;
+      const wasSourceMode =
+        !wasActive &&
+        currentRawState.mode === "source" &&
+        currentRawState.source === true;
+
+      const cmBefore = this.getCmView(view);
+      const rec = this.getOrCreateRecord(leaf);
+      if (!wasActive) {
+        rec.previousSourceMode = wasSourceMode;
+        if (cmBefore) {
+          const main = cmBefore.state.selection.main;
+          rec.savedSelection = { anchor: main.anchor, head: main.head };
+        }
+      }
+      rec.active = true;
+
+      const redirectedState: MarkdownViewState = {
+        ...nextState,
+        mode: "source",
+        source: false,
+      };
+      delete redirectedState.liveReading;
+
+      await origSetState.call(view, redirectedState, result);
+      this.activateLiveReadingOnView(view);
+
+      if (this.settings.scope === "global" && !this.globalReadingActive) {
+        this.globalReadingActive = true;
+        this.syncGlobalMode(true, leaf);
+      }
+
+      this.updateStatusBar();
+      return;
+    }
+
+    // 2. Exiting Native Reading View clears any bypass flag.
+    if (nextState.mode === "source") {
+      this.nativeBypassLeaves.delete(leaf);
+    }
+
+    // 3. Explicit switch to Source Mode while in Live Reading -> exit Live Reading cleanly.
+    // Must run BEFORE the `liveReading === true` restore branch because Obsidian copies
+    // existing state from `getState()` (which includes `liveReading: true`) when toggling Source Mode!
+    if (wasActive && nextState.mode === "source" && nextState.source === true) {
+      if (this.settings.scope === "global") {
+        this.globalReadingActive = false;
+      }
+      this.deactivateLiveReadingOnView(view, true);
+
+      const sourceState: MarkdownViewState = { ...nextState };
+      delete sourceState.liveReading;
+
+      await origSetState.call(view, sourceState, result);
+      this.updateStatusBar();
+      return;
+    }
+
+    // 4. Restoring a saved Live Reading leaf across Obsidian restarts.
+    if (!wasActive && nextState.liveReading === true && nextState.source !== true) {
+      const rec = this.getOrCreateRecord(leaf);
+      rec.active = true;
+      rec.previousSourceMode = false;
+
+      const cleanState: MarkdownViewState = {
+        ...nextState,
+        mode: "source",
+        source: false,
+      };
+      delete cleanState.liveReading;
+
+      await origSetState.call(view, cleanState, result);
+      this.activateLiveReadingOnView(view);
+      this.updateStatusBar();
+      return;
+    }
+
+    // 5. Normal state update (including opening another note inside an active Live Reading tab).
+    const forwardedState: MarkdownViewState = { ...nextState };
+    delete forwardedState.liveReading;
+    await origSetState.call(view, forwardedState, result);
+
+    if (this.isLeafActive(leaf) || (this.settings.scope === "global" && this.globalReadingActive)) {
+      const rec = this.getOrCreateRecord(leaf);
+      rec.active = true;
+      if (nextState.file && prevFile && nextState.file !== prevFile) {
+        rec.savedSelection = undefined;
+      }
+      this.activateLiveReadingOnView(view);
+    }
+
+    this.updateStatusBar();
   }
 
   private restoreExistingLeaves(): void {
@@ -845,7 +896,7 @@ export default class LiveReadingPlugin extends Plugin {
       mode: "preview",
     });
 
-    new Notice("Switched to Obsidian native Reading View for this tab.");
+    new Notice("Switched to native reading view for this tab.");
     this.updateStatusBar();
   }
 
@@ -988,14 +1039,15 @@ export default class LiveReadingPlugin extends Plugin {
     if (active) {
       if (!rec.headerBtnEl) {
         rec.headerBtnEl = btn;
-        rec.originalHeaderHtml = btn.innerHTML;
+        const svgEl = btn.firstElementChild;
+        rec.originalHeaderIconNode = svgEl ? svgEl.cloneNode(true) : undefined;
         rec.originalHeaderLabel = btn.getAttribute("aria-label") ?? "";
       }
 
       setIcon(btn, "pencil");
       btn.setAttribute(
         "aria-label",
-        "Current view: Live Reading\nClick to edit · Alt+Click for native Reading View"
+        "Current view: reading\nClick to edit (Alt+Click for native reading view)"
       );
       btn.addClass("is-live-reading-action");
 
@@ -1023,9 +1075,12 @@ export default class LiveReadingPlugin extends Plugin {
       }
       btn.removeClass("is-live-reading-action");
 
-      if (rec.originalHeaderHtml !== undefined) {
-        btn.innerHTML = rec.originalHeaderHtml;
-        rec.originalHeaderHtml = undefined;
+      if (rec.originalHeaderIconNode) {
+        btn.empty();
+        btn.appendChild(rec.originalHeaderIconNode.cloneNode(true));
+        rec.originalHeaderIconNode = undefined;
+      } else if (rec.headerBtnEl) {
+        setIcon(btn, "book-open");
       }
       if (rec.originalHeaderLabel !== undefined) {
         if (rec.originalHeaderLabel) {

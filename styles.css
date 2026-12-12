@@ -101,6 +101,10 @@
   font-weight: 500;
 }
 
+.live-reading-status-bar.is-hidden {
+  display: none;
+}
+
 .live-reading-status-bar:hover {
   color: var(--text-accent-hover);
 }

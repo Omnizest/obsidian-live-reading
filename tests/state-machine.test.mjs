@@ -23,11 +23,15 @@ function makeEl() {
       if (force) classes.add(c);
       else classes.delete(c);
     },
-    addClass(c) {
-      classes.add(c);
+    addClass(...cs) {
+      for (const c of cs) classes.add(c);
     },
-    removeClass(c) {
-      classes.delete(c);
+    removeClass(...cs) {
+      for (const c of cs) classes.delete(c);
+    },
+    appendChild() {},
+    cloneNode() {
+      return makeEl();
     },
     setAttribute(k, v) {
       attrs.set(k, v);
@@ -157,6 +161,7 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
   before(async () => {
     globalThis.window = {
       setTimeout: () => 0,
+      requestAnimationFrame: () => 0,
     };
     globalThis.requestAnimationFrame = () => 0;
     globalThis.document = {
@@ -168,6 +173,7 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
       removeEventListener() {},
       dispatchEvent() {},
     };
+    globalThis.activeDocument = globalThis.document;
 
     registerMock("obsidian", {
       MarkdownView: MockMarkdownView,

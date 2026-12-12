@@ -42,16 +42,10 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    containerEl.createEl("h2", { text: "Live Reading" });
-    containerEl.createEl("p", {
-      text: "Render Reading Mode using the exact same Live Preview engine — zero layout shift, read-only browsing without revealing Markdown syntax.",
-      cls: "setting-item-description",
-    });
-
     new Setting(containerEl)
-      .setName("Take over native Reading Mode")
+      .setName("Take over native reading view")
       .setDesc(
-        "Intercept Obsidian's Reading Mode button and Ctrl/Cmd+E shortcut to enter Live Reading instead of the separate HTML Reading View. You can still use the command 'Open in native Reading View' anytime."
+        "Intercept the reading view button and Ctrl/Cmd+E shortcut to enter Live Reading instead of the separate HTML reading view. You can still use the 'Open in native reading view' command anytime."
       )
       .addToggle((toggle) =>
         toggle
@@ -63,14 +57,14 @@ export class LiveReadingSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Reading Mode scope")
+      .setName("Reading mode scope")
       .setDesc(
-        "Choose whether toggling Live Reading applies only to the current tab (Obsidian default) or all open Markdown tabs at once (Morz style)."
+        "Choose whether toggling reading mode applies only to the current tab or all open Markdown tabs at once."
       )
       .addDropdown((dropdown) =>
         dropdown
-          .addOption("tab", "Current tab only (Obsidian style)")
-          .addOption("global", "All Markdown tabs (Morz style)")
+          .addOption("tab", "Current tab only")
+          .addOption("global", "All Markdown tabs")
           .setValue(this.plugin.settings.scope)
           .onChange(async (value) => {
             this.plugin.settings.scope = value as ReadingScope;
@@ -81,7 +75,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Allow toggling task checkboxes")
       .setDesc(
-        "Allow clicking task list checkboxes (- [ ] / - [x]) to check/uncheck them while keeping everything else strictly read-only."
+        "Allow clicking task list checkboxes (- [ ] / - [x]) to check or uncheck them while keeping everything else strictly read-only."
       )
       .addToggle((toggle) =>
         toggle
@@ -111,7 +105,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Hide edit-only controls")
       .setDesc(
-        "Hide block edit buttons (</>), table row/column add & drag handles, and the '+ Add property' button while in Live Reading mode."
+        "Hide block edit buttons (</>), table row/column add and drag handles, and the '+ Add property' button while in reading mode."
       )
       .addToggle((toggle) =>
         toggle
@@ -126,7 +120,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Lock inline title")
       .setDesc(
-        "Make the inline note title at the top of the editor non-editable while in Live Reading mode."
+        "Make the inline note title at the top of the editor non-editable while in reading mode."
       )
       .addToggle((toggle) =>
         toggle
@@ -141,7 +135,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Show status bar indicator")
       .setDesc(
-        "Display a clickable Live Reading badge in the status bar when reading a note."
+        "Display a clickable indicator in the status bar while reading a note."
       )
       .addToggle((toggle) =>
         toggle

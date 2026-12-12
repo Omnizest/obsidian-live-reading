@@ -337,7 +337,8 @@ export function setEditorLiveReading(
     });
 
     // Blur contentDOM so CM6 hasFocus becomes false and never fights native browser selection.
-    if (cmView.contentDOM === document.activeElement) {
+    const doc = cmView.contentDOM.ownerDocument;
+    if (doc && cmView.contentDOM === doc.activeElement) {
       cmView.contentDOM.blur();
     }
 
@@ -377,7 +378,8 @@ export function setEditorLiveReading(
 function restoreScroll(el: HTMLElement, top: number, left: number): void {
   el.scrollTop = top;
   el.scrollLeft = left;
-  requestAnimationFrame(() => {
+  const win = el.ownerDocument?.defaultView ?? window;
+  win.requestAnimationFrame(() => {
     if (Math.abs(el.scrollTop - top) > 1) {
       el.scrollTop = top;
     }

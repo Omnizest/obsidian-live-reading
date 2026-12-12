@@ -55,8 +55,10 @@ function createMockCmView(docText, initialAnchor = 0) {
   };
 
   // Minimal globals for restoreScroll / blur in Node
-  if (typeof globalThis.requestAnimationFrame === "undefined") {
-    globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  if (typeof globalThis.window === "undefined") {
+    globalThis.window = {
+      requestAnimationFrame: (fn) => setTimeout(fn, 0),
+    };
   }
   if (typeof globalThis.document === "undefined") {
     globalThis.document = { activeElement: null };

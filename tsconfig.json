@@ -8,6 +8,7 @@
     "allowJs": true,
     "noImplicitAny": true,
     "strictNullChecks": true,
+    "strictBindCallApply": true,
     "moduleResolution": "bundler",
     "importHelpers": false,
     "isolatedModules": true,
