@@ -14,5 +14,6 @@ data.json
 Thumbs.db
 *.log
 
-# Local AI conversation history (never push to GitHub)
+# Local AI conversation history & development notes (never push to GitHub)
 .agent-history/
+DEVELOPMENT_NOTES.md
