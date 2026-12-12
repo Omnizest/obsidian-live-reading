@@ -22,7 +22,7 @@ created: 2026-12-12
 
 - 双链：[[目标笔记]]、[[目标笔记|显示别名]]、[[目标笔记#子标题|带标题别名]]、[[目标笔记#^abc123]]、[[#二级标题]]
 - Markdown 链接：[Obsidian](https://obsidian.md)、[Wikipedia](https://en.wikipedia.org/wiki/Markdown_(markup))、[空格路径](<Folder/My Note (2026).md>)、[编码路径](docs/sub%20note.md)、[带提示](https://example.com "Tooltip")
-- 裸链接与自动链接：https://morz.app、(<https://github.com/obsidianmd>)、obsidian://open?vault=Demo&file=Home、mailto:test@example.com，以及句末标点 https://example.com/path。
+- 裸链接与自动链接：https://example.org、(<https://github.com/obsidianmd>)、obsidian://open?vault=Demo&file=Home、mailto:test@example.com，以及句末标点 https://example.com/path。
 - 嵌入：![[assets/demo.png|400]]、![[其他笔记#摘要]]、![普通图片](assets/pic.png)
 - 标签：#obsidian #pkm/live-reading #中文_标签 #2026/计划（非标签纯数字 #12345）
 

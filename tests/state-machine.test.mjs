@@ -330,7 +330,7 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     assert.equal(view.getState().liveReading, true);
   });
 
-  it("respects scope='tab' (Obsidian) vs scope='global' (Morz)", async () => {
+  it("respects scope='tab' vs scope='global'", async () => {
     const leaf1 = createTab({ file: "1.md", mode: "source", source: false });
     const leaf2 = createTab({ file: "2.md", mode: "source", source: false });
 

@@ -111,10 +111,10 @@ describe("Obsidian Link & Tag Parser", () => {
 
   describe("Bare URLs, autolinks, and URI schemes", () => {
     it("resolves bare URLs and strips trailing English/Chinese punctuation and unbalanced parens", () => {
-      const line1 = "Visit https://morz.app/docs。";
+      const line1 = "Visit https://example.org/docs。";
       assert.deepEqual(
-        linkParser.resolveLinkInLine(line1, line1.indexOf("morz.app")),
-        { kind: "external", url: "https://morz.app/docs" }
+        linkParser.resolveLinkInLine(line1, line1.indexOf("example.org")),
+        { kind: "external", url: "https://example.org/docs" }
       );
 
       const line2 = "See (https://example.com/a(b)).";

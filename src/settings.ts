@@ -6,7 +6,7 @@ export type ReadingScope = "tab" | "global";
 export interface LiveReadingSettings {
   /** Take over Obsidian's native Reading Mode toggle (Ctrl+E & top-right button). */
   takeOverNativeToggle: boolean;
-  /** Whether toggling Reading Mode affects only the active tab (Obsidian) or all tabs (Morz). */
+  /** Whether toggling reading mode affects only the active tab or all open Markdown tabs. */
   scope: ReadingScope;
   /** Allow toggling task list checkboxes (- [ ] / - [x]) while in Live Reading mode. */
   allowCheckboxToggle: boolean;

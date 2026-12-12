@@ -205,7 +205,7 @@ describe("CodeMirror 6 Live Reading Extension", () => {
       );
     });
 
-    it("handles real Morz/Obsidian vault Markdown files when present", () => {
+    it("handles real Obsidian vault Markdown files when present", () => {
       const vaultRoot = path.resolve(projectRoot, "..", "..", "..");
       const candidates = [
         "语法全览.md",

@@ -15,7 +15,7 @@
 
 在 Obsidian 中，**实时阅览（Live Preview）** 基于 CodeMirror 6，而**阅读视图（Reading view）** 使用另一套独立的静态 HTML 渲染器。当你刚在实时阅览里排好版，一点阅读视图，行距、换行、表格、Callout、主题样式和插件组件就经常发生跳动或明显差异。
 
-参考 **Morz** 的单渲染链思路，**Live Reading** 在切换阅读模式时不切到另一套 HTML 渲染器，而是留在同一套实时阅览渲染引擎中进入纯净只读态，真正做到「所写即所读」。
+**Live Reading**基于单渲染链思路在切换阅读模式时不切到另一套 HTML 渲染器，而是留在同一套实时阅览渲染引擎中进入纯净只读态，真正做到「所写即所读」。
 
 ---
 
@@ -31,14 +31,14 @@
 | **单击直接打开链接** | 左键单击打开双链 `[[...]]`、Markdown 链接、外链和 `#标签`；`Ctrl/Cmd+点击` 或鼠标中键在新标签页打开。 |
 | **原生划词复制** | 支持跨标题、表格、Callout 和代码块流畅拖选文字并 `Ctrl/Cmd+C` 复制，全程不触发源码展开。 |
 | **大纲与搜索兼容** | 点击大纲标题或 `Ctrl/Cmd+F` 搜索跳转时会平滑滚动到目标位置，不会展开标题源码。 |
-| **单标签 / 全局作用域** | 默认按当前标签页独立切换（Obsidian 习惯），也可在设置中改为所有 Markdown 标签页同步切换（Morz 习惯）。 |
+| **单标签 / 全局作用域** | 默认按当前标签页独立切换，也可在设置中改为所有 Markdown 标签页同步切换。 |
 | **保留原生阅读视图入口** | 如需使用 Obsidian 原生 HTML 阅读视图，执行命令 **Live Reading: Open in native reading view** 或 `Alt+点击` 右上角铅笔图标即可。 |
 
 ---
 
 ## 安装方式
 
-### 方式一：Obsidian 社区插件市场（上架后推荐）
+### 方式一：Obsidian 社区插件市场（推荐）
 1. 打开 **设置 → 第三方插件**。
 2. 搜索 **Live Reading**，点击安装并启用。
 
@@ -76,7 +76,7 @@ npm run build
 ## 设置项说明
 
 - **Take over native reading view**（默认开启）：接管原生阅读视图按钮与 `Ctrl/Cmd+E` 快捷键。
-- **Reading mode scope**（默认仅当前标签页）：可选仅当前标签页（Obsidian 风格）或所有 Markdown 标签页同步切换（Morz 风格）。
+- **Reading mode scope**（默认仅当前标签页）：可选仅当前标签页或所有 Markdown 标签页同步切换。
 - **Allow toggling task checkboxes**（默认开启）：允许在阅读模式下勾选任务复选框。
 - **Single-click to open links**（默认开启）：左键单击打开链接和标签。
 - **Hide edit-only controls**（默认开启）：隐藏代码块/Callout 右上角 `</>` 编辑按钮、表格增删/拖拽手柄及 `+ 添加属性` 按钮。
@@ -104,17 +104,6 @@ npm test            # 运行全部自动化单元测试与回归测试（36 项�
 npm run build       # 构建生产版 main.js
 npm run dev         # 开发监听模式
 ```
-
----
-
-## 发布新版本流程
-
-```bash
-npm version 1.0.1
-git push origin main --follow-tags
-```
-
-推送不带 `v` 前缀的版本标签（如 `1.0.1`）后，`.github/workflows/release.yml` 会自动运行类型检查、Lint、测试、打包 `main.js`，并发布附带 `main.js`、`manifest.json`、`styles.css` 的 GitHub Release。
 
 ---
 

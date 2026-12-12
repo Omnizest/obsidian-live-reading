@@ -15,4 +15,4 @@ All notable changes to **Live Reading** will be documented in this file.
   - Task list checkboxes (`- [ ]` / `- [x]` and custom statuses, including inside Callouts) remain clickable without moving the cursor or revealing syntax.
   - Heading/list/Callout folding, copy-code buttons, Outline jumps, and `Ctrl/Cmd+F` search all work seamlessly.
   - Edit-only controls (`</>` block edit buttons, table row/col add & drag handles, cursor, active-line highlight) are hidden, and the inline note title is locked.
-- **Flexible Scope & Escape Hatch**: Per-tab (Obsidian style) or global (Morz style) toggle scope, plus `Live Reading: Open in native Reading View` (or `Alt+Click` on the toggle button) whenever Obsidian's original HTML Reading View is needed.
+- **Flexible Scope & Escape Hatch**: Per-tab or global toggle scope, plus `Live Reading: Open in native reading view` (or `Alt+Click` on the toggle button) whenever Obsidian's original HTML reading view is needed.

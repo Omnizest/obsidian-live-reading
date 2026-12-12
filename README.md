@@ -15,7 +15,7 @@
 
 In Obsidian, **Live Preview** (CodeMirror 6) and **Reading view** (static HTML renderer) use two completely separate rendering pipelines. After you finish formatting a note in Live Preview and switch to Reading view, line spacing, line breaks, tables, callouts, themes, and plugin widgets often jump or look noticeably different.
 
-Inspired by **Morz**'s unified single-pipeline architecture, **Live Reading** keeps you inside the exact same Live Preview renderer when switching to reading mode, locked into a clean, distraction-free, read-only browsing state.
+Built around a unified single-pipeline approach, **Live Reading** keeps you inside the exact same Live Preview renderer when switching to reading mode, locked into a clean, distraction-free, read-only browsing state so what you write is exactly what you read.
 
 ---
 
@@ -31,14 +31,14 @@ Inspired by **Morz**'s unified single-pipeline architecture, **Live Reading** ke
 | **Single-click navigation** | Left-click opens wikilinks `[[...]]`, Markdown links, external URLs, and `#tags`; `Ctrl/Cmd+Click` or middle-click opens in a new tab. |
 | **Native text selection & copy** | Drag-select any text across headings, tables, callouts, and code blocks and press `Ctrl/Cmd+C` without unfolding syntax. |
 | **Outline & search support** | Clicking Outline headings or jumping to `Ctrl/Cmd+F` matches scrolls smoothly without revealing `#` syntax. |
-| **Tab or global scope** | Per-tab by default (Obsidian style), or switch all open Markdown tabs together (Morz style). |
+| **Tab or global scope** | Per-tab by default, or switch all open Markdown tabs together in global mode. |
 | **Native escape hatch** | Run **Live Reading: Open in native reading view** (or `Alt+Click` the top-right pencil button) whenever you need Obsidian's original HTML reading view. |
 
 ---
 
 ## Installation
 
-### From Obsidian Community Plugins (recommended once listed)
+### From Obsidian Community Plugins (recommended)
 1. Open **Settings → Community plugins**.
 2. Search for **Live Reading**, then click **Install** and **Enable**.
 
@@ -76,7 +76,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 ## Settings
 
 - **Take over native reading view** *(default: ON)* — Intercept `Ctrl/Cmd+E` and native reading view buttons.
-- **Reading mode scope** *(default: Current tab only)* — Choose between per-tab (Obsidian style) or all open Markdown tabs (Morz style).
+- **Reading mode scope** *(default: Current tab only)* — Choose between per-tab or all open Markdown tabs.
 - **Allow toggling task checkboxes** *(default: ON)* — Allow checking or unchecking tasks while in reading mode.
 - **Single-click to open links** *(default: ON)* — Open links and tags on a single left-click.
 - **Hide edit-only controls** *(default: ON)* — Hide `</>` block edit buttons, table row/column add and drag handles, and `+ Add property`.
@@ -104,17 +104,6 @@ npm test            # Run automated unit & regression tests (36 cases)
 npm run build       # Build production main.js bundle
 npm run dev         # Watch mode for active development
 ```
-
----
-
-## Release Workflow
-
-```bash
-npm version 1.0.1
-git push origin main --follow-tags
-```
-
-Pushing a version tag (e.g., `1.0.1`, without a `v` prefix) triggers `.github/workflows/release.yml`, which automatically runs typecheck, lint, tests, builds `main.js`, and creates a GitHub Release with `main.js`, `manifest.json`, and `styles.css`.
 
 ---
 
