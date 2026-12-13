@@ -33,6 +33,30 @@ jobs:
       - name: Build plugin
         run: npm run build
 
+      - name: Extract version changelog
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const tag = process.env.RELEASE_TAG;
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n").split("\n");
+            const start = lines.findIndex((l) => l.startsWith(`## [${tag}]`));
+            if (start === -1) {
+              console.error(`Missing changelog section for ${tag} in CHANGELOG.md`);
+              process.exit(1);
+            }
+            let end = lines.length;
+            for (let i = start + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("## [")) {
+                end = i;
+                break;
+              }
+            }
+            const out = lines.slice(start + 1, end).join("\n").trim() + "\n";
+            fs.writeFileSync("release-notes.md", out, "utf8");
+          '
+
       - name: Package plugin zip
         run: |
           mkdir -p dist/live-reading
@@ -44,7 +68,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             live-reading-${{ github.ref_name }}.zip
             main.js

@@ -2,6 +2,18 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.2] - 2026-12-13
+
+### Fixed
+- **Text selection & copy**: You can now drag-select text smoothly across paragraphs, headings, lists, tables, callouts, properties, and page margins—with visible selection highlights and reliable `Ctrl/Cmd+C` copying (double-click, triple-click, and `Shift+Click` also work as expected).
+- **Right-click context menu**: Right-clicking in reading mode now shows a clean, single reading menu (Copy, Search in vault, Select all, Edit this note, plus Obsidian's native link and image menus) and closes properly when clicking elsewhere, scrolling, or pressing `Escape`.
+- **Accidental callout folding**: Dragging to select text inside a collapsible callout title no longer folds or unfolds the callout.
+
+### Improved
+- **Full link & footnote navigation**: Supports all native Obsidian link shortcuts—single-click (current tab), `Ctrl/Cmd+Click` or middle-click (new tab), `Ctrl/Cmd+Alt+Click` (split right), and `Ctrl/Cmd+Alt+Shift+Click` (new window)—plus clicking footnotes to jump smoothly between references and definitions.
+- **Keyboard reading & split panes**: Supports `↑/↓`, `PageUp/PageDown`, `Home/End`, `Space/Shift+Space` scrolling, `Ctrl/Cmd+A` to select only the current note's body, `Escape` to clear selection, and clicking an inactive split pane to focus it without entering edit mode.
+- **Faster & lighter**: Removed unnecessary background work and UI redraws for snappier dragging, clicking, tab switching, and opening long notes.
+
 ## [1.0.1] - 2026-12-12
 
 ### Fixed
