@@ -456,4 +456,41 @@ describe("CodeMirror 6 Live Reading Extension", () => {
       );
     });
   });
+
+  describe("Footnote navigation helpers", () => {
+    it("locates footnote definitions and inline references without moving CM6 cursor", () => {
+      const doc = [
+        "# Footnotes",
+        "",
+        "Body paragraph with first[^1] and named[^my-note] references.",
+        "",
+        "[^1]: First footnote definition.",
+        "[^my-note]: Named footnote definition.",
+      ].join("\n");
+
+      const view = createMockCmView(doc, 0);
+      cmExt.setEditorLiveReading(view, true);
+      const parkedPos = view.state.selection.main.head;
+
+      const def1 = cmExt.findFootnoteDefinitionPos(view.state.doc, "1");
+      assert.equal(def1, view.state.doc.line(5).from);
+
+      const defNamed = cmExt.findFootnoteDefinitionPos(view.state.doc, "my-note");
+      assert.equal(defNamed, view.state.doc.line(6).from);
+
+      assert.equal(cmExt.findFootnoteDefinitionPos(view.state.doc, "missing"), null);
+
+      const ref1 = cmExt.findFootnoteReferencePos(view.state.doc, "1");
+      assert.ok(ref1 !== null);
+      assert.equal(view.state.doc.sliceString(ref1, ref1 + 4), "[^1]");
+
+      const refNamed = cmExt.findFootnoteReferencePos(view.state.doc, "my-note");
+      assert.ok(refNamed !== null);
+      assert.equal(view.state.doc.sliceString(refNamed, refNamed + 10), "[^my-note]");
+
+      // Scrolling to definition must NOT move CM6 cursor onto syntax
+      cmExt.scrollEditorToPos(view, def1);
+      assert.equal(view.state.selection.main.head, parkedPos);
+    });
+  });
 });

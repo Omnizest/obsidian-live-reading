@@ -4,9 +4,10 @@
    only strips edit-mode artifacts so Reading Mode looks 100% identical.
    ========================================================================== */
 
-/* 1. Hide caret, drop cursor, and active-line highlight */
+/* 1. Hide caret, drop cursor, CM6 selection layer, and active-line highlight */
 .is-live-reading .cm-cursorLayer,
-.is-live-reading .cm-dropCursor {
+.is-live-reading .cm-dropCursor,
+.is-live-reading .cm-selectionLayer {
   display: none !important;
 }
 
@@ -22,11 +23,32 @@
   background-color: transparent !important;
 }
 
-/* Preserve smooth native text selection for copying */
+.is-live-reading .cm-scroller {
+  position: relative;
+}
+
+.is-live-reading .cm-scroller:focus,
+.is-live-reading .cm-scroller:focus-visible {
+  outline: none !important;
+}
+
+/* 2. Preserve smooth & visible native browser text selection (overrides CM6 drawSelection) */
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-scroller,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content *,
+.workspace-leaf-content.is-live-reading .cm-line,
+.workspace-leaf-content.is-live-reading .cm-callout,
+.workspace-leaf-content.is-live-reading .cm-table-widget,
+.workspace-leaf-content.is-live-reading .cm-embed-block,
+.workspace-leaf-content.is-live-reading .inline-title[data-live-reading-locked="true"],
+.workspace-leaf-content.is-live-reading .metadata-property-value,
+.workspace-leaf-content.is-live-reading .metadata-property-key {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
 .is-live-reading .cm-content {
   cursor: default;
-  user-select: text;
-  -webkit-user-select: text;
 }
 
 .is-live-reading .cm-line {
@@ -34,7 +56,30 @@
 }
 
 .is-live-reading .inline-title[data-live-reading-locked="true"] {
-  cursor: default;
+  cursor: text;
+}
+
+/* Keep non-text UI buttons out of drag selections */
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .copy-code-button,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-fold-indicator,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .collapse-indicator,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .callout-fold,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .markdown-embed-link {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Restore visible native ::selection with high specificity (0,5,1) so it ALWAYS beats
+   CM6 drawSelection()'s dynamically injected `.ͼ1 .cm-line ::selection { transparent !important }` (0,2,1). */
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content::selection,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content ::selection,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-line::selection,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-line ::selection,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-table-widget ::selection,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-callout ::selection,
+.workspace-leaf-content.is-live-reading .inline-title::selection,
+.workspace-leaf-content.is-live-reading .metadata-container ::selection {
+  background-color: var(--text-selection) !important;
 }
 
 /* Prevent nested table cell sub-editors from showing focus rings or edit carets */
@@ -46,7 +91,7 @@
   box-shadow: none !important;
 }
 
-/* 2. Hide edit-only affordances (hover edit buttons, table handles, property editors) */
+/* 3. Hide edit-only affordances (hover edit buttons, table handles, property editors) */
 .is-live-reading.live-reading-hide-controls .edit-block-button,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-btn,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-btn,
@@ -59,18 +104,21 @@
   display: none !important;
 }
 
-/* 3. Single-click links cursor affordance */
+/* 5. Single-click links cursor affordance */
 .is-live-reading.live-reading-single-click-links .cm-hmd-internal-link,
 .is-live-reading.live-reading-single-click-links .cm-link,
 .is-live-reading.live-reading-single-click-links .cm-url,
 .is-live-reading.live-reading-single-click-links .cm-hashtag,
 .is-live-reading.live-reading-single-click-links a.internal-link,
 .is-live-reading.live-reading-single-click-links a.external-link,
-.is-live-reading.live-reading-single-click-links a.tag {
+.is-live-reading.live-reading-single-click-links a.tag,
+.is-live-reading.live-reading-single-click-links .cm-footref,
+.is-live-reading.live-reading-single-click-links a.footnote-link,
+.is-live-reading.live-reading-single-click-links a.footnote-backref {
   cursor: pointer !important;
 }
 
-/* 4. Task checkboxes cursor affordance */
+/* 6. Task checkboxes cursor affordance */
 .is-live-reading.live-reading-allow-checkbox input.task-list-item-checkbox {
   cursor: pointer;
 }
@@ -79,7 +127,7 @@
   cursor: default;
 }
 
-/* 5. Rare fallback when a document has zero blank/plain lines at all (e.g., 1-line `# Heading`) */
+/* 7. Rare fallback when a document has zero blank/plain lines at all (e.g., 1-line `# Heading`) */
 .is-live-reading.live-reading-no-safe-line .cm-formatting-header,
 .is-live-reading.live-reading-no-safe-line .cm-formatting-strong,
 .is-live-reading.live-reading-no-safe-line .cm-formatting-em,
@@ -91,7 +139,7 @@
   pointer-events: none !important;
 }
 
-/* 6. Status bar indicator */
+/* 8. Status bar indicator */
 .live-reading-status-bar {
   display: inline-flex;
   align-items: center;

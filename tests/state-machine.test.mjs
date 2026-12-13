@@ -73,13 +73,15 @@ class MockMarkdownView {
       selection: { anchor: 2 },
       extensions,
     });
-    const scrollDOM = { scrollTop: 0, scrollLeft: 0 };
+    const scrollDOM = { ...makeEl(), scrollTop: 0, scrollLeft: 0, focus() {} };
     const cmView = {
       get state() {
         return cmState;
       },
+      dom: makeEl(),
       scrollDOM,
       contentDOM: {
+        ...makeEl(),
         blur() {},
         contains() {
           return false;
@@ -162,6 +164,8 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     globalThis.window = {
       setTimeout: () => 0,
       requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      getSelection: () => null,
     };
     globalThis.requestAnimationFrame = () => 0;
     globalThis.document = {
@@ -181,6 +185,8 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
       PluginSettingTab: MockPluginSettingTab,
       Setting: class {},
       Notice: class {},
+      Keymap: { isModEvent: () => false },
+      Menu: class {},
       setIcon() {},
     });
 

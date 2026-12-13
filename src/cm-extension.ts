@@ -2,6 +2,7 @@ import {
   Annotation,
   EditorState,
   Extension,
+  Prec,
   StateEffect,
   StateField,
   Text,
@@ -18,11 +19,21 @@ export const allowLiveReadingChange = Annotation.define<boolean>();
 /** Marks an intentional selection move performed by Live Reading itself (parking or restoring cursor). */
 export const allowLiveReadingSelection = Annotation.define<boolean>();
 
+const CONTENT_ATTR_READONLY: Record<string, string> = {
+  contenteditable: "false",
+};
+const EDITOR_ATTR_ACTIVE: Record<string, string> = {
+  class: "live-reading-cm",
+};
+const EMPTY_ATTRS: Record<string, string> = {};
+
 /** Per-editor state tracking whether Live Reading is active. */
 export const liveReadingField = StateField.define<boolean>({
   create: () => false,
   update(value, tr) {
-    for (const effect of tr.effects) {
+    const effects = tr.effects;
+    for (let i = 0; i < effects.length; i++) {
+      const effect = effects[i];
       if (effect.is(setLiveReadingEffect)) {
         return effect.value;
       }
@@ -31,32 +42,39 @@ export const liveReadingField = StateField.define<boolean>({
   },
   provide: (field) => [
     EditorState.readOnly.from(field),
-    EditorView.editable.from(field, (active) => !active),
-    EditorView.editorAttributes.from(
-      field,
-      (active): Record<string, string> =>
-        active ? { class: "live-reading-cm" } : {}
+    // Keep CM6's `editable` facet `true` while setting `contenteditable="false"` on `.cm-content`
+    // via `contentAttributes`. This keeps `.cm-content` strictly non-editable/unfocused while
+    // ensuring CM6's DOMObserver & DocView.updateSelection never fight native browser text selection.
+    Prec.highest(
+      EditorView.contentAttributes.from(field, (active) =>
+        active ? CONTENT_ATTR_READONLY : EMPTY_ATTRS
+      )
+    ),
+    EditorView.editorAttributes.from(field, (active) =>
+      active ? EDITOR_ATTR_ACTIVE : EMPTY_ATTRS
     ),
   ],
 });
 
 /**
  * Transaction filter that:
- * 1. Prevents user-initiated document edits, undo/redo, and unintended mutations while in Live Reading.
- * 2. Allows remote/file-sync edits and explicit checkbox toggles (`allowLiveReadingChange`).
- * 3. Blocks cursor/selection jumps from revealing Markdown syntax while preserving fold/search effects.
+ * 1. Fast-paths out in O(1) when Live Reading is not active (zero overhead in Editing Mode).
+ * 2. Prevents user-initiated document edits, undo/redo, and unintended mutations while active.
+ * 3. Allows remote/file-sync edits and explicit checkbox toggles (`allowLiveReadingChange`).
+ * 4. Blocks cursor/selection jumps from revealing Markdown syntax while preserving fold/search effects.
  */
 const liveReadingTransactionFilter = EditorState.transactionFilter.of((tr) => {
-  // Always allow transitions toggling Live Reading on or off.
-  for (const effect of tr.effects) {
-    if (effect.is(setLiveReadingEffect)) {
-      return tr;
-    }
+  // O(1) fast path: when not in Live Reading, allow everything (including entering Live Reading).
+  if (!tr.startState.field(liveReadingField, false)) {
+    return tr;
   }
 
-  const isLiveReading = tr.startState.field(liveReadingField, false);
-  if (!isLiveReading) {
-    return tr;
+  // Always allow transitions toggling Live Reading on or off.
+  const effects = tr.effects;
+  for (let i = 0; i < effects.length; i++) {
+    if (effects[i].is(setLiveReadingEffect)) {
+      return tr;
+    }
   }
 
   // Block undo/redo while in Live Reading.
@@ -91,7 +109,7 @@ const liveReadingTransactionFilter = EditorState.transactionFilter.of((tr) => {
       }
       return {
         changes: tr.changes,
-        effects: tr.effects,
+        effects,
         annotations,
         scrollIntoView: false,
       };
@@ -102,28 +120,26 @@ const liveReadingTransactionFilter = EditorState.transactionFilter.of((tr) => {
 
   // Handle pure selection / cursor movement transactions.
   if (tr.selection && !tr.annotation(allowLiveReadingSelection)) {
-    // If the caller intended to scroll to the target position (e.g. Outline jump, #heading link,
-    // or Ctrl+F search match), scroll there via an effect WITHOUT moving CM6's cursor onto syntax.
+    // Convert Outline / Search / #heading scrollIntoView jumps into pure scroll effects
+    // WITHOUT moving CM6's cursor onto syntax.
     if (tr.scrollIntoView) {
       const targetPos = Math.min(tr.selection.main.head, tr.newDoc.length);
       return {
         effects: [
-          ...tr.effects,
+          ...effects,
           EditorView.scrollIntoView(targetPos, { y: "center" }),
         ],
         scrollIntoView: false,
       };
     }
 
-    if (tr.effects.length === 0) {
-      // Drop pure selection transactions completely so native DOM text selection stays untouched
-      // and Live Preview never unfolds syntax on clicked/dragged lines.
+    if (effects.length === 0) {
       return [];
     }
 
     // Preserve effects (such as folding or search highlights) without moving CM6 cursor onto syntax.
     return {
-      effects: tr.effects,
+      effects,
       scrollIntoView: false,
     };
   }
@@ -147,21 +163,31 @@ const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})/;
 const MATH_DELIM_RE = /^\s*(?:>\s*)*\$\$\s*$/;
 const BLOCK_SYNTAX_START_RE =
   /^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\||---+\s*$|\*\*\*+\s*$|___+\s*$|```|~~~|\$\$|!\[\[|!\[|<[a-zA-Z])/;
-const INLINE_SYNTAX_CHARS = new Set([
-  "*",
-  "_",
-  "`",
-  "~",
-  "=",
-  "[",
-  "]",
-  "$",
-  "<",
-  ">",
-  "#",
-  "|",
-  "\\",
-]);
+const FRONTMATTER_OPEN_RE = /^---\s*$/;
+const FRONTMATTER_CLOSE_RE = /^(?:---|\.\.\.)\s*$/;
+
+// 128-byte ASCII lookup table for inline syntax characters (avoids Set hashing & string allocations).
+const INLINE_SYNTAX_LUT = new Uint8Array(128);
+for (const ch of "*_`~=[]$<>#|\\") {
+  INLINE_SYNTAX_LUT[ch.charCodeAt(0)] = 1;
+}
+
+// Fast-check table for characters that can begin a Markdown block/fence/math construct.
+const BLOCK_LEAD_LUT = new Uint8Array(128);
+for (const ch of "#>-*+|_`~$!<0123456789") {
+  BLOCK_LEAD_LUT[ch.charCodeAt(0)] = 1;
+}
+
+function firstNonSpaceIndex(text: string): number {
+  const len = text.length;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code !== 32 && code !== 9 && code !== 13) {
+      return i;
+    }
+  }
+  return -1;
+}
 
 /**
  * Finds a cursor position in the document where Obsidian's Live Preview will NOT unfold
@@ -178,119 +204,137 @@ export function findSafeCursorPosition(doc: Text): SafeCursorResult {
   }
 
   let startLine = 1;
+  const totalLines = doc.lines;
 
   // Skip YAML frontmatter if present at the top of the document.
-  if (doc.lines >= 2 && /^---\s*$/.test(doc.line(1).text)) {
-    for (let i = 2; i <= doc.lines; i++) {
+  if (totalLines >= 2 && FRONTMATTER_OPEN_RE.test(doc.line(1).text)) {
+    for (let i = 2; i <= totalLines; i++) {
       const text = doc.line(i).text;
-      if (/^(?:---|\.\.\.)\s*$/.test(text)) {
+      const firstCode = text.charCodeAt(0);
+      if ((firstCode === 45 || firstCode === 46) && FRONTMATTER_CLOSE_RE.test(text)) {
         startLine = i + 1;
         break;
       }
     }
   }
 
-  let fenceChar: string | null = null;
+  let fenceCharCode = 0;
   let fenceLen = 0;
   let inMathBlock = false;
 
-  let plainTextFallback: number | null = null;
-  let nonWidgetFallback: number | null = null;
+  let plainTextFallback = -1;
+  let nonWidgetFallback = -1;
 
-  for (let i = startLine; i <= doc.lines; i++) {
+  for (let i = startLine; i <= totalLines; i++) {
     const line = doc.line(i);
     const text = line.text;
-    const trimmed = text.trim();
+    const firstIdx = firstNonSpaceIndex(text);
 
-    // Track fenced code blocks (``` or ~~~).
-    const fenceMatch = text.match(FENCE_RE);
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      const ch = marker[0];
-      if (fenceChar === null) {
-        fenceChar = ch;
-        fenceLen = marker.length;
-        continue;
-      } else if (fenceChar === ch && marker.length >= fenceLen) {
-        fenceChar = null;
-        fenceLen = 0;
-        continue;
+    // Fast path for blank lines: never a fence or math delimiter.
+    if (firstIdx === -1) {
+      if (fenceCharCode === 0 && !inMathBlock) {
+        return { pos: line.from, hasSafePosition: true };
+      }
+      continue;
+    }
+
+    const leadCode = text.charCodeAt(firstIdx);
+
+    // Only run fence/math regexes when the first non-space char is `, ~, >, or $.
+    if (leadCode === 96 || leadCode === 126 || leadCode === 62) {
+      const fenceMatch = FENCE_RE.exec(text);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        const chCode = marker.charCodeAt(0);
+        if (fenceCharCode === 0) {
+          fenceCharCode = chCode;
+          fenceLen = marker.length;
+          continue;
+        } else if (fenceCharCode === chCode && marker.length >= fenceLen) {
+          fenceCharCode = 0;
+          fenceLen = 0;
+          continue;
+        }
       }
     }
 
-    if (fenceChar !== null) {
+    if (fenceCharCode !== 0) {
       continue;
     }
 
-    // Track standalone $$ math blocks.
-    if (MATH_DELIM_RE.test(text)) {
-      inMathBlock = !inMathBlock;
-      continue;
+    if (leadCode === 36 || leadCode === 62) {
+      if (MATH_DELIM_RE.test(text)) {
+        inMathBlock = !inMathBlock;
+        continue;
+      }
     }
 
     if (inMathBlock) {
       continue;
     }
 
-    // Priority 1: Blank line outside frontmatter / code fence / math block.
-    if (trimmed.length === 0) {
-      return { pos: line.from, hasSafePosition: true };
-    }
-
     // Priority 2: Plain paragraph line with a safe interior character position.
-    if (plainTextFallback === null && !BLOCK_SYNTAX_START_RE.test(text)) {
-      const safeIdx = findPlainCharIndex(text);
-      if (safeIdx !== -1) {
-        plainTextFallback = line.from + safeIdx;
+    if (plainTextFallback === -1) {
+      const mightBeBlock = leadCode < 128 && BLOCK_LEAD_LUT[leadCode] === 1;
+      if (!mightBeBlock || !BLOCK_SYNTAX_START_RE.test(text)) {
+        const safeIdx = findPlainCharIndex(text);
+        if (safeIdx !== -1) {
+          plainTextFallback = line.from + safeIdx;
+        }
       }
     }
 
     // Priority 3: Track a heading or plain line (avoiding tables/callouts/embeds/math) as last resort.
-    if (
-      nonWidgetFallback === null &&
-      !trimmed.startsWith(">") &&
-      !trimmed.startsWith("|") &&
-      !trimmed.startsWith("![[") &&
-      !trimmed.startsWith("![") &&
-      !trimmed.startsWith("$$")
-    ) {
-      nonWidgetFallback = line.to;
+    if (nonWidgetFallback === -1) {
+      const isWidgetLine =
+        leadCode === 62 || // '>'
+        leadCode === 124 || // '|'
+        (leadCode === 33 && text.charCodeAt(firstIdx + 1) === 91) || // '![[' or '!['
+        (leadCode === 36 && text.charCodeAt(firstIdx + 1) === 36); // '$$'
+      if (!isWidgetLine) {
+        nonWidgetFallback = line.to;
+      }
     }
   }
 
-  if (plainTextFallback !== null) {
+  if (plainTextFallback !== -1) {
     return { pos: plainTextFallback, hasSafePosition: true };
   }
 
-  if (nonWidgetFallback !== null) {
+  if (nonWidgetFallback !== -1) {
     return { pos: nonWidgetFallback, hasSafePosition: false };
   }
 
   // Document only contains frontmatter or a single block widget with no blank lines.
-  const fallbackPos = startLine <= doc.lines ? doc.line(startLine).to : doc.length;
+  const fallbackPos = startLine <= totalLines ? doc.line(startLine).to : doc.length;
   return { pos: fallbackPos, hasSafePosition: false };
 }
 
 function findPlainCharIndex(text: string): number {
-  // Walk text looking for a position that isn't inside or adjacent to inline markdown markers.
-  // Quick check: if the line contains no markdown delimiters at all, end of line is completely safe.
-  let hasAnySyntax = false;
-  for (let i = 0; i < text.length; i++) {
-    if (INLINE_SYNTAX_CHARS.has(text[i])) {
-      hasAnySyntax = true;
+  const len = text.length;
+  let firstSyntax = -1;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 128 && INLINE_SYNTAX_LUT[code] === 1) {
+      firstSyntax = i;
       break;
     }
   }
-  if (!hasAnySyntax) {
-    return text.length;
+  if (firstSyntax === -1) {
+    return len;
+  }
+
+  // Fast path: if at least 3 plain chars precede the first syntax delimiter, pick inside them.
+  if (firstSyntax >= 3) {
+    return 1;
   }
 
   // Otherwise look for a run of 3+ plain characters outside brackets/backticks/asterisks.
   let insideInline = false;
   let plainRun = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (INLINE_SYNTAX_CHARS.has(ch)) {
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 128 && INLINE_SYNTAX_LUT[code] === 1) {
       insideInline = !insideInline;
       plainRun = 0;
       continue;
@@ -404,7 +448,7 @@ export function toggleTaskAtLine(
   }
 
   const line = cmView.state.doc.line(lineNumber);
-  const match = line.text.match(TASK_LINE_RE);
+  const match = TASK_LINE_RE.exec(line.text);
   if (!match) {
     return null;
   }
@@ -438,13 +482,17 @@ export function toggleTaskInBlock(
   checkboxIndexInBlock: number
 ): string | null {
   const doc = cmView.state.doc;
+  const totalLines = doc.lines;
   let seen = 0;
 
-  for (let lineNo = Math.max(1, startLineNumber); lineNo <= doc.lines; lineNo++) {
+  for (let lineNo = Math.max(1, startLineNumber); lineNo <= totalLines; lineNo++) {
     const text = doc.line(lineNo).text;
     // Stop when leaving the blockquote/callout block.
-    if (lineNo > startLineNumber && !/^\s*>/.test(text)) {
-      break;
+    if (lineNo > startLineNumber) {
+      const idx = firstNonSpaceIndex(text);
+      if (idx === -1 || text.charCodeAt(idx) !== 62) {
+        break;
+      }
     }
     if (TASK_LINE_RE.test(text)) {
       if (seen === checkboxIndexInBlock) {
@@ -455,4 +503,66 @@ export function toggleTaskInBlock(
   }
 
   return null;
+}
+
+/**
+ * Finds the document offset of a Markdown footnote definition (`[^id]: ...`), or null if absent.
+ */
+export function findFootnoteDefinitionPos(
+  doc: Text,
+  footnoteId: string
+): number | null {
+  const targetPrefix = `[^${footnoteId}]:`;
+  const totalLines = doc.lines;
+  for (let i = 1; i <= totalLines; i++) {
+    const line = doc.line(i);
+    const text = line.text;
+    const idx = firstNonSpaceIndex(text);
+    if (idx !== -1 && text.startsWith(targetPrefix, idx)) {
+      return line.from;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the first inline reference (`[^id]`) for a footnote (excluding its definition line).
+ */
+export function findFootnoteReferencePos(
+  doc: Text,
+  footnoteId: string
+): number | null {
+  const token = `[^${footnoteId}]`;
+  const tokenLen = token.length;
+  const defPrefix = `${token}:`;
+  const totalLines = doc.lines;
+
+  for (let i = 1; i <= totalLines; i++) {
+    const line = doc.line(i);
+    const text = line.text;
+    const idx = firstNonSpaceIndex(text);
+    if (idx !== -1 && text.startsWith(defPrefix, idx)) continue;
+
+    let searchFrom = 0;
+    while (searchFrom < text.length) {
+      const found = text.indexOf(token, searchFrom);
+      if (found === -1) break;
+      if (text.charCodeAt(found + tokenLen) !== 58) {
+        return line.from + found;
+      }
+      searchFrom = found + tokenLen;
+    }
+  }
+  return null;
+}
+
+/**
+ * Smoothly scrolls the editor to a target offset without moving the CM6 cursor onto syntax.
+ */
+export function scrollEditorToPos(cmView: EditorView, pos: number): void {
+  const clamped = Math.max(0, Math.min(pos, cmView.state.doc.length));
+  cmView.dispatch({
+    effects: EditorView.scrollIntoView(clamped, { y: "center" }),
+    scrollIntoView: false,
+  });
 }

@@ -89,6 +89,8 @@ export default class LiveReadingPlugin extends Plugin {
   private patchedTogglePreviewCmd: ObsidianCommand | null = null;
 
   private statusBarEl: HTMLElement | null = null;
+  private statusBadgeVisible = false;
+  private cachedNativeStatusItem: HTMLElement | null = null;
   private nativeStatusObserver: MutationObserver | null = null;
   private menuObservers: MutationObserver[] = [];
   private observedMenuDocs = new WeakSet<Document>();
@@ -107,10 +109,19 @@ export default class LiveReadingPlugin extends Plugin {
     // Register settings tab.
     this.addSettingTab(new LiveReadingSettingTab(this.app, this));
 
-    // Register status bar indicator.
+    // Register status bar indicator (build inner DOM once; toggle only `.is-hidden` at runtime).
     this.statusBarEl = this.addStatusBarItem();
     this.statusBarEl.addClass("live-reading-status-bar", "is-hidden");
     this.statusBarEl.setAttribute("aria-label", "Toggle reading mode");
+    const iconSpan = this.statusBarEl.createSpan({
+      cls: "live-reading-status-icon",
+    });
+    setIcon(iconSpan, "book-open");
+    this.statusBarEl.createSpan({
+      text: "Live Reading",
+      cls: "live-reading-status-text",
+    });
+    this.statusBadgeVisible = false;
     this.registerDomEvent(this.statusBarEl, "click", () => {
       const view = this.app.workspace.getActiveViewOfType(MarkdownView);
       if (view) {
@@ -206,6 +217,7 @@ export default class LiveReadingPlugin extends Plugin {
     this.menuObservers = [];
     this.observedMenuDocs = new WeakSet<Document>();
     this.restoreNativeEditorStatusBar();
+    this.cachedNativeStatusItem = null;
 
     // 1. Restore MarkdownView prototype patches.
     if (this.origSetState) {
@@ -245,7 +257,7 @@ export default class LiveReadingPlugin extends Plugin {
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (leaf.view instanceof MarkdownView && this.isLeafActive(leaf)) {
         this.applyViewClasses(leaf.view, true);
-        this.leafRecords.get(leaf)?.domController?.syncInlineTitleLock();
+        this.leafRecords.get(leaf)?.domController?.refresh();
       }
     });
     this.updateStatusBar();
@@ -261,42 +273,44 @@ export default class LiveReadingPlugin extends Plugin {
 
     if (!this.statusBarEl) return;
 
-    if (!this.settings.showStatusBadge || !isReading) {
-      this.statusBarEl.addClass("is-hidden");
-      this.statusBarEl.empty();
-      return;
-    }
+    const shouldShow = this.settings.showStatusBadge && isReading;
+    if (shouldShow === this.statusBadgeVisible) return;
 
-    this.statusBarEl.removeClass("is-hidden");
-    this.statusBarEl.empty();
-    const iconSpan = this.statusBarEl.createSpan({
-      cls: "live-reading-status-icon",
-    });
-    setIcon(iconSpan, "book-open");
-    this.statusBarEl.createSpan({
-      text: "Live Reading",
-      cls: "live-reading-status-text",
-    });
+    this.statusBadgeVisible = shouldShow;
+    this.statusBarEl.toggleClass("is-hidden", !shouldShow);
   }
 
   private getNativeEditorStatusItem(): HTMLElement | null {
     const doc = activeDocument;
+    if (
+      this.cachedNativeStatusItem &&
+      this.cachedNativeStatusItem.isConnected &&
+      this.cachedNativeStatusItem.ownerDocument === doc
+    ) {
+      return this.cachedNativeStatusItem;
+    }
+
     const direct = doc.querySelector<HTMLElement>(
       ".status-bar .status-bar-item.plugin-editor-status"
     );
-    if (direct) return direct;
+    if (direct) {
+      this.cachedNativeStatusItem = direct;
+      return direct;
+    }
 
     const marked = doc.querySelector<HTMLElement>(
       '.status-bar .status-bar-item[data-live-reading-native-status="true"]'
     );
-    if (marked) return marked;
+    if (marked) {
+      this.cachedNativeStatusItem = marked;
+      return marked;
+    }
 
-    const items = Array.from(
-      doc.querySelectorAll<HTMLElement>(
-        ".status-bar .status-bar-item.mod-clickable"
-      )
+    const items = doc.querySelectorAll<HTMLElement>(
+      ".status-bar .status-bar-item.mod-clickable"
     );
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       if (item.classList.contains("live-reading-status-bar")) continue;
       if (
         item.querySelector(
@@ -304,9 +318,11 @@ export default class LiveReadingPlugin extends Plugin {
         )
       ) {
         item.dataset.liveReadingNativeStatus = "true";
+        this.cachedNativeStatusItem = item;
         return item;
       }
     }
+    this.cachedNativeStatusItem = null;
     return null;
   }
 
@@ -320,10 +336,12 @@ export default class LiveReadingPlugin extends Plugin {
   private setupNativeStatusBarSync(): void {
     const doc = activeDocument;
 
-    // Watch the status bar so if Obsidian resets `.plugin-editor-status` back to the Live Preview
-    // icon while the active tab is in Live Reading, we immediately keep it as `book-open`.
-    const statusBar = doc.querySelector<HTMLElement>(".status-bar");
-    if (statusBar && !this.nativeStatusObserver) {
+    // Observe only the native editor status item when already mounted (avoids firing on
+    // unrelated status bar updates like word count/sync); fall back to `.status-bar` if absent.
+    const observeTarget =
+      this.getNativeEditorStatusItem() ??
+      doc.querySelector<HTMLElement>(".status-bar");
+    if (observeTarget && !this.nativeStatusObserver) {
       this.nativeStatusObserver = new MutationObserver(() => {
         if (this.updatingNativeStatus) return;
         const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -333,7 +351,7 @@ export default class LiveReadingPlugin extends Plugin {
           this.syncNativeEditorStatusBar(activeView, true);
         }
       });
-      this.nativeStatusObserver.observe(statusBar, {
+      this.nativeStatusObserver.observe(observeTarget, {
         childList: true,
         subtree: true,
       });
@@ -355,15 +373,17 @@ export default class LiveReadingPlugin extends Plugin {
       const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
       if (!activeView || !this.isLeafActive(activeView.leaf)) return;
 
-      for (const mutation of mutations) {
-        for (const node of Array.from(mutation.addedNodes)) {
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const node = added[j];
           if (node.nodeType !== 1) continue;
           const el = node as HTMLElement;
           if (el.classList.contains("menu")) {
             this.patchMenuWithRetries(el, activeView);
-          } else {
-            const nestedMenus = el.querySelectorAll<HTMLElement>(".menu");
-            for (const nested of Array.from(nestedMenus)) {
+          } else if (el.classList.contains("menu-container")) {
+            const nested = el.querySelector<HTMLElement>(".menu");
+            if (nested) {
               this.patchMenuWithRetries(nested, activeView);
             }
           }
@@ -954,13 +974,19 @@ export default class LiveReadingPlugin extends Plugin {
       rec.domController = new LiveReadingDomController(
         this.app,
         view,
-        () => this.settings
+        () => this.settings,
+        () => {
+          void this.exitToLivePreview(view);
+        }
       );
     }
     rec.domController.attach();
 
     this.applyViewClasses(view, true, !hasSafePosition);
     this.syncHeaderToggleButton(view, true);
+    if (this.app.workspace.getActiveViewOfType(MarkdownView) === view) {
+      rec.domController.focusScroller();
+    }
     const ownerDoc = view.containerEl?.ownerDocument;
     if (ownerDoc) {
       this.observeMenusInDocument(ownerDoc);
@@ -974,7 +1000,7 @@ export default class LiveReadingPlugin extends Plugin {
         const res = setEditorLiveReading(lateCm, true);
         this.applyViewClasses(view, true, !res.hasSafePosition);
       }
-      rec.domController?.syncInlineTitleLock();
+      rec.domController?.refresh();
       this.syncHeaderToggleButton(view, true);
       this.updateStatusBar();
     }, 50);
@@ -1071,12 +1097,18 @@ export default class LiveReadingPlugin extends Plugin {
         rec.originalHeaderLabel = btn.getAttribute("aria-label") ?? "";
       }
 
-      setIcon(btn, "pencil");
-      btn.setAttribute(
-        "aria-label",
-        "Current view: reading\nClick to edit (Alt+Click for native reading view)"
-      );
-      btn.addClass("is-live-reading-action");
+      // Skip rebuilding SVG DOM when the button is already synced to Live Reading.
+      if (
+        !btn.classList.contains("is-live-reading-action") ||
+        btn.querySelector(".lucide-pencil") === null
+      ) {
+        setIcon(btn, "pencil");
+        btn.setAttribute(
+          "aria-label",
+          "Current view: reading\nClick to edit (Alt+Click for native reading view)"
+        );
+        btn.addClass("is-live-reading-action");
+      }
 
       if (!rec.headerBtnCleanup) {
         const handler = (evt: MouseEvent) => {

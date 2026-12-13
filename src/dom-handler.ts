@@ -1,7 +1,13 @@
-import { App, MarkdownView } from "obsidian";
+import { App, Keymap, MarkdownView, Menu, PaneType } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import type { LiveReadingSettings } from "./settings";
-import { toggleTaskAtLine, toggleTaskInBlock } from "./cm-extension";
+import {
+  findFootnoteDefinitionPos,
+  findFootnoteReferencePos,
+  scrollEditorToPos,
+  toggleTaskAtLine,
+  toggleTaskInBlock,
+} from "./cm-extension";
 import { resolveLinkInLine } from "./link-parser";
 
 interface PointerDownInfo {
@@ -10,7 +16,13 @@ interface PointerDownInfo {
   button: number;
 }
 
-const CLICK_DRAG_THRESHOLD_PX = 5;
+interface ResolvedTargetLink {
+  kind: "internal" | "external" | "tag";
+  value: string;
+}
+
+const CLICK_DRAG_THRESHOLD_SQ = 25; // 5px squared (avoids Math.hypot sqrt on every click)
+const FOOTNOTE_REF_RE = /\[\^([^\]]+)\]/;
 
 const BLOCKED_CONTROL_SELECTOR = [
   ".edit-block-button",
@@ -50,37 +62,65 @@ const CM_LINK_SELECTOR = [
   ".external-link",
 ].join(", ");
 
+const FOOTNOTE_SELECTOR = ".cm-footref, a.footnote-link, a.footnote-backref";
+
+function hasDirectOpenMenu(body: HTMLElement): boolean {
+  // Obsidian mounts desktop `.menu` and mobile `.menu-container` as direct children of `body`.
+  // Walking direct children from the tail is O(1) when open and O(~5) when closed, vs scanning
+  // the entire 10,000+ node Obsidian DOM with `body.querySelector(".menu")` on every click.
+  let child = body.lastElementChild;
+  while (child) {
+    if (
+      child.classList.contains("menu") ||
+      child.classList.contains("menu-container")
+    ) {
+      return true;
+    }
+    child = child.previousElementSibling;
+  }
+  return false;
+}
+
 /**
  * Attaches capture-phase DOM handlers to a MarkdownView while it is in Live Reading mode:
- * - Prevents clicks/drags from unfolding Live Preview Markdown syntax or activating table/callout editors.
- * - Preserves native browser text selection and copy (Ctrl/Cmd+C).
- * - Opens internal wikilinks, Markdown links, external URLs, and tags on single left-click
- *   (and Ctrl/Cmd+Click or middle-click in a new tab).
- * - Allows toggling task checkboxes (- [ ] / - [x]) when enabled in settings.
- * - Keeps folding, copy-code buttons, embed-open buttons, and collapsible callouts working.
- * - Locks the inline note title so it cannot be accidentally edited.
+ * - Zero JS per-mousemove overhead: relies on native Chromium text selection while keeping
+ *   CM6 strictly non-editable and unfocused so syntax never unfolds.
+ * - Preserves native Ctrl/Cmd+C copy without CM6 overwriting the clipboard.
+ * - Provides full Reading View parity for links (tab/split/window modifiers, middle-click,
+ *   footnotes), single non-stacking reading context menus, keyboard scrolling, Ctrl/Cmd+A,
+ *   split-pane activation, table cell selection, collapsible callouts, task checkboxes,
+ *   properties text selection, and inline title locking.
  */
 export class LiveReadingDomController {
   private app: App;
   private view: MarkdownView;
   private getSettings: () => LiveReadingSettings;
+  private onRequestEditMode?: () => void;
   private cleanups: Array<() => void> = [];
   private pointerDown: PointerDownInfo | null = null;
+  private tableObserver: MutationObserver | null = null;
+  private observedCmContent: HTMLElement | null = null;
+  private scrollerEl: HTMLElement | null = null;
+  private prevScrollerTabIndex: string | null | undefined = undefined;
+  private cachedInlineTitleEl: HTMLElement | null = null;
+  private activeMenu: Menu | null = null;
   private attached = false;
 
   constructor(
     app: App,
     view: MarkdownView,
-    getSettings: () => LiveReadingSettings
+    getSettings: () => LiveReadingSettings,
+    onRequestEditMode?: () => void
   ) {
     this.app = app;
     this.view = view;
     this.getSettings = getSettings;
+    this.onRequestEditMode = onRequestEditMode;
   }
 
   attach(): void {
     if (this.attached) {
-      this.syncInlineTitleLock();
+      this.refresh();
       return;
     }
 
@@ -88,54 +128,210 @@ export class LiveReadingDomController {
     if (!contentEl) return;
 
     this.attached = true;
-    this.syncInlineTitleLock();
 
     this.listen(contentEl, "mousedown", this.onMouseDown, true);
     this.listen(contentEl, "click", this.onClick, true);
     this.listen(contentEl, "change", this.onChange, true);
     this.listen(contentEl, "auxclick", this.onAuxClick, true);
     this.listen(contentEl, "dblclick", this.onDoubleClick, true);
+    this.listen(contentEl, "contextmenu", this.onContextMenu, true);
+    this.listen(contentEl, "copy", this.onCopy, true);
+    this.listen(contentEl, "dragstart", this.onDragStart, true);
     this.listen(contentEl, "focusin", this.onFocusIn, true);
     this.listen(contentEl, "beforeinput", this.onBlockMutation, true);
     this.listen(contentEl, "paste", this.onBlockMutation, true);
     this.listen(contentEl, "cut", this.onBlockMutation, true);
     this.listen(contentEl, "drop", this.onBlockMutation, true);
     this.listen(contentEl, "keydown", this.onKeyDown, true);
+
+    this.refresh();
+  }
+
+  refresh(): void {
+    if (!this.attached) return;
+    this.syncInlineTitleLock();
+    this.ensureCmBindings();
+    this.lockTableCells();
+  }
+
+  focusScroller(): void {
+    const cm = this.getCmView();
+    if (!cm?.scrollDOM) return;
+    this.ensureScrollerFocusable(cm.scrollDOM);
+    try {
+      cm.scrollDOM.focus({ preventScroll: true });
+    } catch {
+      // Ignore focus errors in headless/test environments.
+    }
   }
 
   detach(): void {
     if (!this.attached) return;
     this.attached = false;
 
-    for (const cleanup of this.cleanups) {
-      cleanup();
+    if (this.tableObserver) {
+      this.tableObserver.disconnect();
+      this.tableObserver = null;
+    }
+    this.observedCmContent = null;
+
+    for (let i = 0; i < this.cleanups.length; i++) {
+      this.cleanups[i]();
     }
     this.cleanups = [];
-    this.pointerDown = null;
+
+    this.closeActiveMenus();
+    this.restoreScrollerTabIndex();
+    this.unlockTableCells();
     this.unlockInlineTitle();
+    this.cachedInlineTitleEl = null;
+    this.pointerDown = null;
   }
 
   syncInlineTitleLock(): void {
-    const titleEl = this.view.containerEl.querySelector<HTMLElement>(".inline-title");
+    let titleEl = this.cachedInlineTitleEl;
+    if (!titleEl || !titleEl.isConnected) {
+      titleEl = this.view.containerEl.querySelector<HTMLElement>(".inline-title");
+      this.cachedInlineTitleEl = titleEl;
+    }
     if (!titleEl) return;
 
     if (this.getSettings().lockInlineTitle) {
-      if (titleEl.getAttribute("contenteditable") !== "false") {
+      if (titleEl.dataset.liveReadingLocked !== "true") {
         titleEl.setAttribute("contenteditable", "false");
         titleEl.dataset.liveReadingLocked = "true";
       }
-    } else {
+    } else if (titleEl.dataset.liveReadingLocked === "true") {
       this.unlockInlineTitle();
     }
   }
 
   private unlockInlineTitle(): void {
-    const titleEl = this.view.containerEl.querySelector<HTMLElement>(
-      '.inline-title[data-live-reading-locked="true"]'
-    );
+    const titleEl =
+      this.cachedInlineTitleEl?.dataset.liveReadingLocked === "true"
+        ? this.cachedInlineTitleEl
+        : this.view.containerEl.querySelector<HTMLElement>(
+            '.inline-title[data-live-reading-locked="true"]'
+          );
     if (titleEl) {
       titleEl.setAttribute("contenteditable", "true");
       delete titleEl.dataset.liveReadingLocked;
+    }
+  }
+
+  private closeActiveMenus(): void {
+    if (this.activeMenu) {
+      const menu = this.activeMenu;
+      this.activeMenu = null;
+      if (typeof menu.hide === "function") {
+        menu.hide();
+      }
+    }
+
+    const doc = this.view.contentEl?.ownerDocument;
+    if (doc?.body && hasDirectOpenMenu(doc.body)) {
+      doc.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    }
+  }
+
+  private ensureCmBindings(): void {
+    const cm = this.getCmView();
+    if (!cm) return;
+
+    this.ensureScrollerFocusable(cm.scrollDOM);
+
+    if (this.observedCmContent !== cm.contentDOM) {
+      this.observedCmContent = cm.contentDOM;
+      if (this.tableObserver) {
+        this.tableObserver.disconnect();
+        this.tableObserver = null;
+      }
+      if (typeof MutationObserver !== "undefined" && cm.contentDOM) {
+        this.tableObserver = new MutationObserver((mutations) => {
+          for (let i = 0; i < mutations.length; i++) {
+            const added = mutations[i].addedNodes;
+            for (let j = 0; j < added.length; j++) {
+              const node = added[j];
+              if (node.nodeType !== 1) continue;
+              const el = node as HTMLElement;
+              if (
+                el.classList.contains("cm-table-widget") ||
+                el.querySelector(".cm-table-widget") !== null
+              ) {
+                this.lockTableCellsIn(el);
+              }
+            }
+          }
+        });
+        this.tableObserver.observe(cm.contentDOM, {
+          childList: true,
+          subtree: true,
+        });
+      }
+    }
+  }
+
+  private ensureScrollerFocusable(scrollDOM: HTMLElement): void {
+    if (this.scrollerEl === scrollDOM) return;
+    this.restoreScrollerTabIndex();
+    this.scrollerEl = scrollDOM;
+    this.prevScrollerTabIndex = scrollDOM.getAttribute("tabindex");
+    if (this.prevScrollerTabIndex === null) {
+      scrollDOM.setAttribute("tabindex", "-1");
+    }
+    const onScroll = () => {
+      if (this.activeMenu) {
+        this.closeActiveMenus();
+      }
+    };
+    scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+    this.cleanups.push(() => scrollDOM.removeEventListener("scroll", onScroll));
+  }
+
+  private restoreScrollerTabIndex(): void {
+    if (!this.scrollerEl) return;
+    if (this.prevScrollerTabIndex === null) {
+      this.scrollerEl.removeAttribute("tabindex");
+    } else if (this.prevScrollerTabIndex !== undefined) {
+      this.scrollerEl.setAttribute("tabindex", this.prevScrollerTabIndex);
+    }
+    this.scrollerEl = null;
+    this.prevScrollerTabIndex = undefined;
+  }
+
+  private lockTableCells(): void {
+    const cm = this.getCmView();
+    if (!cm?.contentDOM) return;
+    this.lockTableCellsIn(cm.contentDOM);
+  }
+
+  private lockTableCellsIn(root: HTMLElement): void {
+    const cells = root.querySelectorAll<HTMLElement>(
+      '.cm-table-widget [contenteditable="true"]'
+    );
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      cell.setAttribute("contenteditable", "false");
+      cell.dataset.liveReadingCellLocked = "true";
+    }
+  }
+
+  private unlockTableCells(): void {
+    const contentEl = this.view.contentEl;
+    if (!contentEl) return;
+    const cells = contentEl.querySelectorAll<HTMLElement>(
+      '[data-live-reading-cell-locked="true"]'
+    );
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      cell.setAttribute("contenteditable", "true");
+      delete cell.dataset.liveReadingCellLocked;
     }
   }
 
@@ -154,15 +350,37 @@ export class LiveReadingDomController {
     return cm && cm.state && cm.contentDOM ? cm : null;
   }
 
+  private getWindowSelection(): Selection | null {
+    const doc = this.view.contentEl?.ownerDocument;
+    return doc?.defaultView?.getSelection() ?? window.getSelection();
+  }
+
   private isInsideEditorContent(target: EventTarget | null): boolean {
     if (!(target instanceof Node)) return false;
     const cm = this.getCmView();
     return cm ? cm.contentDOM.contains(target) : false;
   }
 
+  private isInsideEditorScrollArea(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    const cm = this.getCmView();
+    if (!cm?.scrollDOM || !cm.scrollDOM.contains(target)) return false;
+    return target.closest(".metadata-container, .inline-title") === null;
+  }
+
   private isInsideMetadata(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false;
     return target.closest(".metadata-container") !== null;
+  }
+
+  private isSelectionInsideEditor(sel: Selection | null): boolean {
+    if (!sel) return false;
+    const cm = this.getCmView();
+    if (!cm) return false;
+    return (
+      (sel.anchorNode !== null && cm.contentDOM.contains(sel.anchorNode)) ||
+      (sel.focusNode !== null && cm.contentDOM.contains(sel.focusNode))
+    );
   }
 
   private isAllowedControl(target: Element): boolean {
@@ -188,11 +406,13 @@ export class LiveReadingDomController {
 
   private isCheckbox(target: Element): HTMLInputElement | null {
     if (
-      target.instanceOf(HTMLInputElement) &&
-      target.type === "checkbox" &&
+      target.tagName === "INPUT" &&
       target.classList.contains("task-list-item-checkbox")
     ) {
-      return target;
+      const input = target as HTMLInputElement;
+      if (input.type === "checkbox") {
+        return input;
+      }
     }
     return null;
   }
@@ -201,11 +421,22 @@ export class LiveReadingDomController {
     const target = evt.target;
     if (!(target instanceof Element)) return;
 
+    // Dismiss any open context/popup menu immediately so menus never stack.
+    this.closeActiveMenus();
+
+    // Activate this leaf cleanly if the user clicked an inactive split pane.
+    if (
+      typeof this.app.workspace?.getActiveViewOfType === "function" &&
+      this.app.workspace.getActiveViewOfType(MarkdownView) !== this.view
+    ) {
+      this.app.workspace.setActiveLeaf(this.view.leaf, { focus: false });
+    }
+
     this.pointerDown = { x: evt.clientX, y: evt.clientY, button: evt.button };
 
-    // Right-click: let browser/Obsidian context menu open without moving CM6 cursor.
+    // Right-click: preserve existing selection and prevent CM6 from moving cursor.
     if (evt.button === 2) {
-      if (this.isInsideEditorContent(target)) {
+      if (this.isInsideEditorScrollArea(target)) {
         evt.stopPropagation();
       }
       return;
@@ -220,7 +451,7 @@ export class LiveReadingDomController {
       }
     }
 
-    // Properties panel: allow folding and clicking links/tags, block property editing inputs.
+    // Properties panel: allow folding, links/tags, AND selecting property text while blocking edits.
     if (this.isInsideMetadata(target)) {
       if (
         target.closest("a.internal-link, a.external-link, a.tag, .multi-select-pill-content") ||
@@ -229,13 +460,12 @@ export class LiveReadingDomController {
         return;
       }
       if (target.closest(".metadata-property-value, .metadata-property-key")) {
-        evt.preventDefault();
         evt.stopPropagation();
       }
       return;
     }
 
-    if (!this.isInsideEditorContent(target)) return;
+    if (!this.isInsideEditorScrollArea(target)) return;
 
     // Checkbox: stop propagation so CM6 never moves cursor onto the task line.
     const checkbox = this.isCheckbox(target);
@@ -252,9 +482,17 @@ export class LiveReadingDomController {
       return;
     }
 
-    // Everything else inside .cm-content (text, headings, links, tables, callout body, math, images):
-    // Stop propagation so CM6 / Obsidian widgets do NOT focus or unfold Markdown syntax,
-    // while NOT calling preventDefault() so native browser text selection works smoothly!
+    // Stop propagation so CM6 / Obsidian do NOT focus or unfold syntax,
+    // without preventDefault() so native browser drag-selection runs at full native speed.
+    evt.stopPropagation();
+  };
+
+  private onDragStart = (evt: DragEvent): void => {
+    const target = evt.target;
+    if (!(target instanceof Element)) return;
+    if (!this.isInsideEditorContent(target)) return;
+    if (target.tagName === "IMG") return;
+    evt.preventDefault();
     evt.stopPropagation();
   };
 
@@ -264,8 +502,18 @@ export class LiveReadingDomController {
     if (!this.isInsideEditorContent(target)) return;
     if (this.isAllowedControl(target)) return;
 
-    // Allow browser's native double-click word selection while blocking CM6/widget edit handlers.
     evt.stopPropagation();
+  };
+
+  private onCopy = (evt: ClipboardEvent): void => {
+    const sel = this.getWindowSelection();
+    if (
+      this.isInsideEditorContent(evt.target) ||
+      this.isSelectionInsideEditor(sel)
+    ) {
+      // Stop propagation so CM6's `handlers.copy` never overwrites clipboard with the parked empty line.
+      evt.stopPropagation();
+    }
   };
 
   private onClick = (evt: MouseEvent): void => {
@@ -281,6 +529,19 @@ export class LiveReadingDomController {
       }
     }
 
+    // Properties panel: block non-link clicks from activating property editors while keeping text selectable.
+    if (this.isInsideMetadata(target)) {
+      if (
+        !target.closest(
+          "a.internal-link, a.external-link, a.tag, .multi-select-pill-content, .metadata-properties-heading"
+        ) &&
+        target.closest(".metadata-property-value, .metadata-property-key")
+      ) {
+        evt.stopPropagation();
+      }
+      return;
+    }
+
     if (!this.isInsideEditorContent(target)) return;
 
     // 1. Handle task checkboxes.
@@ -288,9 +549,6 @@ export class LiveReadingDomController {
     if (checkbox) {
       evt.stopPropagation();
       if (this.getSettings().allowCheckboxToggle) {
-        // Do NOT call evt.preventDefault() here: canceling the default action of a checkbox
-        // click causes the browser to revert `checkbox.checked` after click dispatch finishes,
-        // undoing the visual checkmark even though the Markdown line changed to [x].
         const nextChar = this.handleCheckboxClick(checkbox, evt);
         if (nextChar !== null) {
           const isChecked = nextChar !== " ";
@@ -309,23 +567,38 @@ export class LiveReadingDomController {
       return;
     }
 
-    // 2. Allow folding / copy / embed controls.
+    // 2. Collapsible callout title: prevent accidental collapse if user dragged to select title text.
+    const calloutTitle = target.closest(".callout.is-collapsible > .callout-title");
+    if (calloutTitle && !target.closest("a") && !this.isClickNotDrag(evt)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      return;
+    }
+
+    // 3. Allow folding / copy / embed controls.
     if (this.isAllowedControl(target)) {
       return;
     }
 
-    // 3. Handle single-click links (and Ctrl/Cmd+Click for new tab).
+    // 4. Handle footnote references / backrefs without moving CM6 cursor.
+    if (this.isClickNotDrag(evt) && this.tryHandleFootnoteClick(target, evt)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      return;
+    }
+
+    // 5. Handle single-click links and Obsidian modifier clicks (tab / split / window).
     if (this.isClickNotDrag(evt)) {
-      const hasModifier = evt.ctrlKey || evt.metaKey;
-      const shouldOpen = this.getSettings().singleClickLinks || hasModifier;
-      if (shouldOpen && this.tryOpenLinkAtEvent(target, evt, hasModifier)) {
+      const modPane = Keymap.isModEvent(evt);
+      const shouldOpen = this.getSettings().singleClickLinks || Boolean(modPane);
+      if (shouldOpen && this.tryOpenLinkAtEvent(target, evt, modPane)) {
         evt.preventDefault();
         evt.stopPropagation();
         return;
       }
     }
 
-    // 4. Block widget/CM6 click handlers from activating editing or unfolding syntax.
+    // 6. Block widget/CM6 click handlers from activating editing or unfolding syntax.
     evt.stopPropagation();
   };
 
@@ -334,7 +607,6 @@ export class LiveReadingDomController {
     if (!(target instanceof Element)) return;
     if (!this.isInsideEditorContent(target)) return;
     if (this.isCheckbox(target)) {
-      // Stop Obsidian's own checkbox change listener from double-toggling or moving focus.
       evt.stopPropagation();
     }
   };
@@ -345,19 +617,155 @@ export class LiveReadingDomController {
     if (!(target instanceof Element)) return;
     if (!this.isInsideEditorContent(target)) return;
 
-    if (this.tryOpenLinkAtEvent(target, evt, true)) {
+    if (this.tryOpenLinkAtEvent(target, evt, "tab")) {
       evt.preventDefault();
       evt.stopPropagation();
     }
   };
 
+  private onContextMenu = (evt: MouseEvent): void => {
+    const target = evt.target;
+    if (!(target instanceof Element)) return;
+    if (!this.isInsideEditorScrollArea(target)) return;
+    if (target.closest("audio, video, iframe, webview")) return;
+
+    evt.preventDefault();
+    evt.stopPropagation();
+
+    this.closeActiveMenus();
+
+    const menu = new Menu();
+    this.activeMenu = menu;
+    if (typeof menu.onHide === "function") {
+      menu.onHide(() => {
+        if (this.activeMenu === menu) {
+          this.activeMenu = null;
+        }
+      });
+    }
+
+    const selectedText = this.getSelectedTextInView();
+    const resolvedLink = this.resolveTargetLink(target, evt);
+    const embedSrc =
+      target.tagName === "IMG"
+        ? target.closest(".internal-embed")?.getAttribute("src") ?? null
+        : null;
+    const sourcePath = this.view.file?.path ?? "";
+
+    if (selectedText.length > 0) {
+      menu.addItem((item) =>
+        item
+          .setTitle("Copy")
+          .setIcon("copy")
+          .onClick(() => {
+            void this.copyTextToClipboard(selectedText);
+          })
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("Search in vault")
+          .setIcon("search")
+          .onClick(() => {
+            this.openGlobalSearch(selectedText);
+          })
+      );
+      menu.addSeparator();
+    }
+
+    if (resolvedLink?.kind === "internal") {
+      this.app.workspace.handleLinkContextMenu(
+        menu,
+        resolvedLink.value,
+        sourcePath,
+        this.view.leaf
+      );
+      menu.addSeparator();
+    } else if (embedSrc) {
+      this.app.workspace.handleLinkContextMenu(
+        menu,
+        embedSrc,
+        sourcePath,
+        this.view.leaf
+      );
+      menu.addSeparator();
+    } else if (resolvedLink?.kind === "external") {
+      const url = resolvedLink.value;
+      menu.addItem((item) =>
+        item
+          .setTitle("Open link")
+          .setIcon("external-link")
+          .onClick(() => {
+            window.open(url, "_blank", "noopener");
+          })
+      );
+      menu.addItem((item) =>
+        item
+          .setTitle("Copy URL")
+          .setIcon("link")
+          .onClick(() => {
+            void this.copyTextToClipboard(url);
+          })
+      );
+      menu.addSeparator();
+    } else if (resolvedLink?.kind === "tag") {
+      const tag = resolvedLink.value;
+      menu.addItem((item) =>
+        item
+          .setTitle("Search tag")
+          .setIcon("hash")
+          .onClick(() => {
+            this.openTagSearch(tag);
+          })
+      );
+      menu.addSeparator();
+    }
+
+    menu.addItem((item) =>
+      item
+        .setTitle("Select all")
+        .setIcon("text-select")
+        .onClick(() => {
+          this.selectAllNoteContent();
+        })
+    );
+
+    if (this.onRequestEditMode) {
+      const enterEdit = this.onRequestEditMode;
+      menu.addItem((item) =>
+        item
+          .setTitle("Edit this note")
+          .setIcon("pencil")
+          .onClick(() => {
+            enterEdit();
+          })
+      );
+    }
+
+    menu.showAtMouseEvent(evt);
+  };
+
   private onFocusIn = (evt: FocusEvent): void => {
     const target = evt.target;
     if (!(target instanceof HTMLElement)) return;
-    if (!this.isInsideEditorContent(target)) return;
 
-    // Prevent nested contenteditable elements (e.g. Live Preview table cells) from keeping focus.
+    if (this.isInsideMetadata(target)) {
+      if (
+        target.isContentEditable ||
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA"
+      ) {
+        target.blur();
+      }
+      return;
+    }
+
+    const cm = this.getCmView();
+    if (!cm || !cm.contentDOM.contains(target)) return;
+
+    // Never allow .cm-content or nested contenteditable sub-editors (e.g. table cells)
+    // to hold focus while Live Reading is active so CM6 DOMObserver stays completely idle.
     if (
+      target === cm.contentDOM ||
       target.isContentEditable ||
       target.getAttribute("contenteditable") === "true"
     ) {
@@ -367,7 +775,12 @@ export class LiveReadingDomController {
 
   private onBlockMutation = (evt: Event): void => {
     const target = evt.target;
-    if (!this.isInsideEditorContent(target)) return;
+    if (
+      !this.isInsideEditorContent(target) &&
+      !this.isInsideMetadata(target)
+    ) {
+      return;
+    }
     evt.preventDefault();
     evt.stopPropagation();
   };
@@ -376,7 +789,6 @@ export class LiveReadingDomController {
     const target = evt.target;
     if (!(target instanceof HTMLElement)) return;
 
-    // Never interfere with search input or modal inputs.
     if (
       target.tagName === "INPUT" ||
       target.tagName === "TEXTAREA" ||
@@ -385,46 +797,100 @@ export class LiveReadingDomController {
       return;
     }
 
-    const insideEditor = this.isInsideEditorContent(target);
+    const cm = this.getCmView();
+    const insideView =
+      this.isInsideEditorContent(target) ||
+      (cm !== null && (target === cm.scrollDOM || cm.dom.contains(target)));
+
+    if (!insideView) return;
+
     const hasMod = evt.ctrlKey || evt.metaKey;
 
-    if (insideEditor) {
-      // Allow copy, find, command palette, toggle reading mode (Ctrl+E), etc.,
-      // but block editing shortcuts inside editor content.
-      if (hasMod) {
-        const lower = evt.key.toLowerCase();
-        if (
-          lower === "v" ||
-          lower === "x" ||
-          lower === "z" ||
-          lower === "y" ||
-          lower === "b" ||
-          lower === "i"
-        ) {
-          evt.preventDefault();
-          evt.stopPropagation();
-        }
-        return;
-      }
-
-      // Block printable keys, Enter, Backspace, Delete, Tab inside editor content.
-      if (
-        evt.key.length === 1 ||
-        evt.key === "Enter" ||
-        evt.key === "Backspace" ||
-        evt.key === "Delete" ||
-        evt.key === "Tab"
-      ) {
-        if (evt.key === " ") {
-          // Spacebar scrolls down a page in reading mode (Shift+Space scrolls up).
-          this.scrollByPage(evt.shiftKey ? -0.85 : 0.85);
-        }
+    if (hasMod) {
+      const lower = evt.key.toLowerCase();
+      if (lower === "a" && !evt.altKey && !evt.shiftKey) {
+        this.selectAllNoteContent();
         evt.preventDefault();
         evt.stopPropagation();
         return;
       }
+
+      if (
+        lower === "v" ||
+        lower === "x" ||
+        lower === "z" ||
+        lower === "y" ||
+        lower === "b" ||
+        lower === "i"
+      ) {
+        evt.preventDefault();
+        evt.stopPropagation();
+      }
+      return;
+    }
+
+    if (evt.key === "Escape") {
+      if (this.activeMenu) {
+        this.closeActiveMenus();
+        evt.preventDefault();
+        evt.stopPropagation();
+        return;
+      }
+      const sel = this.getWindowSelection();
+      if (sel && !sel.isCollapsed && this.isSelectionInsideEditor(sel)) {
+        sel.removeAllRanges();
+        evt.preventDefault();
+        evt.stopPropagation();
+      }
+      return;
+    }
+
+    if (evt.key === " ") {
+      this.scrollByPage(evt.shiftKey ? -0.85 : 0.85);
+      evt.preventDefault();
+      evt.stopPropagation();
+      return;
+    }
+
+    if (
+      evt.key.length === 1 ||
+      evt.key === "Enter" ||
+      evt.key === "Backspace" ||
+      evt.key === "Delete" ||
+      evt.key === "Tab"
+    ) {
+      evt.preventDefault();
+      evt.stopPropagation();
     }
   };
+
+  private selectAllNoteContent(): void {
+    const cm = this.getCmView();
+    if (!cm?.contentDOM) return;
+    const doc = cm.contentDOM.ownerDocument;
+    const sel = this.getWindowSelection();
+    if (!doc || !sel) return;
+
+    const range = doc.createRange();
+    range.selectNodeContents(cm.contentDOM);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  private getSelectedTextInView(): string {
+    const sel = this.getWindowSelection();
+    if (!sel || sel.isCollapsed) return "";
+    if (!this.isSelectionInsideEditor(sel)) return "";
+    return sel.toString();
+  }
+
+  private async copyTextToClipboard(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Ignore clipboard permission errors in restricted contexts.
+    }
+  }
 
   private scrollByPage(ratio: number): void {
     const cm = this.getCmView();
@@ -437,15 +903,13 @@ export class LiveReadingDomController {
 
   private isClickNotDrag(evt: MouseEvent): boolean {
     if (this.pointerDown) {
-      const dist = Math.hypot(
-        evt.clientX - this.pointerDown.x,
-        evt.clientY - this.pointerDown.y
-      );
-      if (dist > CLICK_DRAG_THRESHOLD_PX) {
+      const dx = evt.clientX - this.pointerDown.x;
+      const dy = evt.clientY - this.pointerDown.y;
+      if (dx * dx + dy * dy > CLICK_DRAG_THRESHOLD_SQ) {
         return false;
       }
     }
-    const sel = window.getSelection();
+    const sel = this.getWindowSelection();
     if (sel && !sel.isCollapsed && sel.toString().length > 0) {
       return false;
     }
@@ -459,13 +923,18 @@ export class LiveReadingDomController {
     const cm = this.getCmView();
     if (!cm) return null;
 
-    // Check if the checkbox lives inside a rendered callout widget.
     const calloutEl = checkbox.closest(".cm-callout, .callout");
     if (calloutEl) {
-      const checkboxes = Array.from(
-        calloutEl.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")
+      const checkboxes = calloutEl.querySelectorAll<HTMLInputElement>(
+        "input.task-list-item-checkbox"
       );
-      const indexInCallout = checkboxes.indexOf(checkbox);
+      let indexInCallout = -1;
+      for (let i = 0; i < checkboxes.length; i++) {
+        if (checkboxes[i] === checkbox) {
+          indexInCallout = i;
+          break;
+        }
+      }
       if (indexInCallout !== -1) {
         const cmCallout = checkbox.closest(".cm-callout") ?? calloutEl;
         let pos: number | null;
@@ -484,7 +953,6 @@ export class LiveReadingDomController {
       }
     }
 
-    // Standard Live Preview task item inside a .cm-line.
     let pos: number | null;
     try {
       pos = cm.posAtDOM(checkbox);
@@ -497,127 +965,182 @@ export class LiveReadingDomController {
     return toggleTaskAtLine(cm, lineNumber);
   }
 
-  private tryOpenLinkAtEvent(
-    target: Element,
-    evt: MouseEvent,
-    newLeaf: boolean
-  ): boolean {
-    const file = this.view.file;
-    const sourcePath = file?.path ?? "";
-
-    // Case 1: Rendered <a> element (inside callouts, tables, footnotes, embeds, HTML).
-    const anchor = target.closest("a");
-    if (anchor) {
-      if (anchor.classList.contains("internal-link")) {
-        const href =
-          anchor.getAttribute("data-href") || anchor.getAttribute("href");
-        if (href) {
-          void this.app.workspace.openLinkText(href, sourcePath, newLeaf);
-          return true;
-        }
-      }
-
-      if (anchor.classList.contains("tag")) {
-        const tag = anchor.textContent?.trim();
-        if (tag) {
-          this.openTagSearch(tag);
-          return true;
-        }
-      }
-
-      const href = anchor.getAttribute("href");
-      if (href) {
-        if (href.startsWith("#")) {
-          void this.app.workspace.openLinkText(href, sourcePath, false);
-          return true;
-        }
-        window.open(href, "_blank", "noopener");
-        return true;
-      }
-    }
-
-    // Case 2: Live Preview CM6 inline link / wikilink / URL / tag span.
-    const cmLinkEl = target.closest(CM_LINK_SELECTOR);
-    if (!cmLinkEl) {
-      return false;
-    }
+  private tryHandleFootnoteClick(target: Element, evt: MouseEvent): boolean {
+    const footEl = target.closest(FOOTNOTE_SELECTOR);
+    if (!footEl) return false;
 
     const cm = this.getCmView();
     if (!cm) return false;
 
-    const pos = cm.posAtCoords({ x: evt.clientX, y: evt.clientY });
-    if (pos === null) return false;
+    const rawText = footEl.textContent?.trim() ?? "";
+    const href = footEl.getAttribute("href") ?? "";
 
-    // 2a. Check Obsidian's MetadataCache for exact parsed links & tags at this offset.
-    if (file) {
-      const cache = this.app.metadataCache.getFileCache(file);
-      if (cache?.links) {
-        for (const link of cache.links) {
-          if (
-            pos >= link.position.start.offset - 1 &&
-            pos <= link.position.end.offset + 1
-          ) {
-            void this.app.workspace.openLinkText(
-              link.link,
-              sourcePath,
-              newLeaf
-            );
-            return true;
-          }
-        }
-      }
-
-      if (cmLinkEl.classList.contains("cm-hashtag") && cache?.tags) {
-        for (const tag of cache.tags) {
-          if (
-            pos >= tag.position.start.offset - 1 &&
-            pos <= tag.position.end.offset + 1
-          ) {
-            this.openTagSearch(tag.tag);
-            return true;
-          }
+    if (footEl.classList.contains("footnote-backref") || href.startsWith("#fnref-")) {
+      const id = href.replace(/^#fnref-/, "").replace(/-\d+$/, "");
+      if (id) {
+        const refPos = findFootnoteReferencePos(cm.state.doc, id);
+        if (refPos !== null) {
+          scrollEditorToPos(cm, refPos);
+          return true;
         }
       }
     }
 
-    // 2b. Fallback line parser (handles external links, bare URLs, tags, and unsaved wikilinks).
-    const line = cm.state.doc.lineAt(pos);
-    const col = pos - line.from;
-    const isTagToken = cmLinkEl.classList.contains("cm-hashtag");
-    const resolved = resolveLinkInLine(line.text, col, isTagToken);
-    if (!resolved) {
-      return false;
+    let footnoteId = "";
+    if (href.startsWith("#fn-")) {
+      footnoteId = href.replace(/^#fn-/, "").replace(/-\d+$/, "");
+    } else {
+      const stripped = rawText.replace(/^\[?\^?/, "").replace(/\]$/, "").trim();
+      if (stripped) {
+        footnoteId = stripped;
+      } else {
+        const pos = cm.posAtCoords({ x: evt.clientX, y: evt.clientY });
+        if (pos !== null) {
+          const line = cm.state.doc.lineAt(pos);
+          const m = FOOTNOTE_REF_RE.exec(line.text);
+          if (m) footnoteId = m[1];
+        }
+      }
     }
 
-    if (resolved.kind === "internal") {
-      void this.app.workspace.openLinkText(resolved.target, sourcePath, newLeaf);
-      return true;
-    }
-    if (resolved.kind === "external") {
-      window.open(resolved.url, "_blank", "noopener");
-      return true;
-    }
-    if (resolved.kind === "tag") {
-      this.openTagSearch(resolved.tag);
+    if (!footnoteId) return false;
+    const defPos = findFootnoteDefinitionPos(cm.state.doc, footnoteId);
+    if (defPos !== null) {
+      scrollEditorToPos(cm, defPos);
       return true;
     }
 
     return false;
   }
 
+  private resolveTargetLink(
+    target: Element,
+    evt: MouseEvent
+  ): ResolvedTargetLink | null {
+    const anchor = target.closest("a");
+    if (anchor) {
+      if (anchor.classList.contains("internal-link")) {
+        const href =
+          anchor.getAttribute("data-href") || anchor.getAttribute("href");
+        if (href) {
+          return { kind: "internal", value: href };
+        }
+      }
+
+      if (anchor.classList.contains("tag")) {
+        const tag = anchor.textContent?.trim();
+        if (tag) {
+          return { kind: "tag", value: tag };
+        }
+      }
+
+      const href = anchor.getAttribute("href");
+      if (href) {
+        if (href.startsWith("#")) {
+          return { kind: "internal", value: href };
+        }
+        return { kind: "external", value: href };
+      }
+    }
+
+    const cmLinkEl = target.closest(CM_LINK_SELECTOR);
+    if (!cmLinkEl) {
+      return null;
+    }
+
+    const cm = this.getCmView();
+    if (!cm) return null;
+
+    const pos = cm.posAtCoords({ x: evt.clientX, y: evt.clientY });
+    if (pos === null) return null;
+
+    const file = this.view.file;
+    if (file) {
+      const cache = this.app.metadataCache.getFileCache(file);
+      const links = cache?.links;
+      if (links) {
+        for (let i = 0; i < links.length; i++) {
+          const link = links[i];
+          const start = link.position.start.offset;
+          if (start > pos + 1) break;
+          if (pos >= start - 1 && pos <= link.position.end.offset + 1) {
+            return { kind: "internal", value: link.link };
+          }
+        }
+      }
+
+      if (cmLinkEl.classList.contains("cm-hashtag") && cache?.tags) {
+        const tags = cache.tags;
+        for (let i = 0; i < tags.length; i++) {
+          const tag = tags[i];
+          const start = tag.position.start.offset;
+          if (start > pos + 1) break;
+          if (pos >= start - 1 && pos <= tag.position.end.offset + 1) {
+            return { kind: "tag", value: tag.tag };
+          }
+        }
+      }
+    }
+
+    const line = cm.state.doc.lineAt(pos);
+    const col = pos - line.from;
+    const isTagToken = cmLinkEl.classList.contains("cm-hashtag");
+    const resolved = resolveLinkInLine(line.text, col, isTagToken);
+    if (!resolved) {
+      return null;
+    }
+
+    if (resolved.kind === "internal") {
+      return { kind: "internal", value: resolved.target };
+    }
+    if (resolved.kind === "external") {
+      return { kind: "external", value: resolved.url };
+    }
+    return { kind: "tag", value: resolved.tag };
+  }
+
+  private tryOpenLinkAtEvent(
+    target: Element,
+    evt: MouseEvent,
+    paneType: PaneType | boolean
+  ): boolean {
+    const resolved = this.resolveTargetLink(target, evt);
+    if (!resolved) return false;
+
+    const sourcePath = this.view.file?.path ?? "";
+
+    if (resolved.kind === "internal") {
+      void this.app.workspace.openLinkText(resolved.value, sourcePath, paneType);
+      return true;
+    }
+    if (resolved.kind === "external") {
+      window.open(resolved.value, "_blank", "noopener");
+      return true;
+    }
+    if (resolved.kind === "tag") {
+      this.openTagSearch(resolved.value);
+      return true;
+    }
+    return false;
+  }
+
   private openTagSearch(tag: string): void {
     const normalized = tag.startsWith("#") ? tag : `#${tag}`;
+    this.openGlobalSearch(`tag:${normalized}`);
+  }
+
+  private openGlobalSearch(query: string): void {
     const internalPlugins = (
       this.app as unknown as {
         internalPlugins?: {
           getPluginById?: (id: string) => {
-            instance?: { openGlobalSearch?: (query: string) => void };
+            instance?: { openGlobalSearch?: (q: string) => void };
           };
         };
       }
     ).internalPlugins;
     internalPlugins
       ?.getPluginById?.("global-search")
-      ?.instance?.openGlobalSearch?.(`tag:${normalized}`);
+      ?.instance?.openGlobalSearch?.(query);
   }
 }

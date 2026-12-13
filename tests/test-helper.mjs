@@ -58,11 +58,13 @@ export async function loadSourceModule(relEntryPath) {
 
   // Default @codemirror/view mock if not overridden.
   if (!moduleMocks.has("@codemirror/view")) {
-    const noopFacet = { from: () => [] };
+    const noopFacet = { from: () => [], of: () => [] };
     moduleMocks.set("@codemirror/view", {
       EditorView: {
         editable: noopFacet,
+        contentAttributes: noopFacet,
         editorAttributes: noopFacet,
+        updateListener: noopFacet,
         scrollIntoView: (pos, opts) => scrollIntoViewEffect.of({ pos, opts }),
       },
     });
