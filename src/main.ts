@@ -1,5 +1,6 @@
 import {
   MarkdownView,
+  MarkdownViewModeType,
   Notice,
   Plugin,
   ViewStateResult,
@@ -83,6 +84,7 @@ export default class LiveReadingPlugin extends Plugin {
     | ((this: MarkdownView, state: unknown, result: ViewStateResult) => Promise<void>)
     | null = null;
   private origGetState: ((this: MarkdownView) => Record<string, unknown>) | null = null;
+  private origGetMode: ((this: MarkdownView) => MarkdownViewModeType) | null = null;
   private origTogglePreviewCheck:
     | ((this: ObsidianCommand, checking: boolean) => boolean | void)
     | null = null;
@@ -94,8 +96,10 @@ export default class LiveReadingPlugin extends Plugin {
   private nativeStatusObserver: MutationObserver | null = null;
   private menuObservers: MutationObserver[] = [];
   private observedMenuDocs = new WeakSet<Document>();
+  private bodyHideToolsDocs = new Set<Document>();
   private savedNativeStatusIconNode: Node | null = null;
   private updatingNativeStatus = false;
+  private dispatchingLayoutChange = false;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -178,6 +182,7 @@ export default class LiveReadingPlugin extends Plugin {
 
     this.registerEvent(
       this.app.workspace.on("layout-change", () => {
+        if (this.dispatchingLayoutChange) return;
         this.app.workspace.iterateAllLeaves((leaf) => {
           if (leaf.view instanceof MarkdownView) {
             this.ensureLeafSync(leaf.view);
@@ -218,6 +223,7 @@ export default class LiveReadingPlugin extends Plugin {
     this.observedMenuDocs = new WeakSet<Document>();
     this.restoreNativeEditorStatusBar();
     this.cachedNativeStatusItem = null;
+    this.clearBodyEditingToolsClasses();
 
     // 1. Restore MarkdownView prototype patches.
     if (this.origSetState) {
@@ -228,6 +234,10 @@ export default class LiveReadingPlugin extends Plugin {
       MarkdownView.prototype.getState = this.origGetState;
       this.origGetState = null;
     }
+    if (this.origGetMode) {
+      MarkdownView.prototype.getMode = this.origGetMode;
+      this.origGetMode = null;
+    }
 
     // 2. Restore native toggle-preview command.
     if (this.patchedTogglePreviewCmd && this.origTogglePreviewCheck) {
@@ -237,11 +247,16 @@ export default class LiveReadingPlugin extends Plugin {
     }
 
     // 3. Cleanly exit Live Reading on all open Markdown views.
+    let deactivatedAny = false;
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (leaf.view instanceof MarkdownView) {
-        this.deactivateLiveReadingOnView(leaf.view, false);
+        if (this.isLeafActive(leaf)) deactivatedAny = true;
+        this.deactivateLiveReadingOnView(leaf.view, false, false);
       }
     });
+    if (deactivatedAny) {
+      this.notifyModeChangeToPlugins();
+    }
   }
 
   async loadSettings(): Promise<void> {
@@ -253,7 +268,7 @@ export default class LiveReadingPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
-  refreshAllViews(): void {
+  refreshAllViews(notifyPlugins = false): void {
     this.app.workspace.iterateAllLeaves((leaf) => {
       if (leaf.view instanceof MarkdownView && this.isLeafActive(leaf)) {
         this.applyViewClasses(leaf.view, true);
@@ -261,12 +276,18 @@ export default class LiveReadingPlugin extends Plugin {
       }
     });
     this.updateStatusBar();
+    if (notifyPlugins) {
+      this.notifyModeChangeToPlugins();
+    }
   }
 
   updateStatusBar(): void {
     const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
     const isReading =
       activeView !== null && this.isLeafActive(activeView.leaf);
+
+    // Sync body class for globally mounted third-party editing toolbars.
+    this.syncBodyEditingToolsClass(activeView, isReading);
 
     // Keep Obsidian's native bottom-right editor mode icon in sync (book-open in Live Reading).
     this.syncNativeEditorStatusBar(activeView, isReading);
@@ -475,12 +496,61 @@ export default class LiveReadingPlugin extends Plugin {
     }
   }
 
+  private syncBodyEditingToolsClass(
+    activeView: MarkdownView | null,
+    isReading: boolean
+  ): void {
+    const shouldHide = isReading && this.settings.hideEditingTools;
+    const targetDoc =
+      activeView?.containerEl?.ownerDocument ?? activeDocument;
+
+    for (const prevDoc of Array.from(this.bodyHideToolsDocs)) {
+      if (prevDoc !== targetDoc || !shouldHide) {
+        prevDoc.body?.classList?.remove("live-reading-active-hide-editing-tools");
+        this.bodyHideToolsDocs.delete(prevDoc);
+      }
+    }
+
+    if (shouldHide && targetDoc?.body?.classList) {
+      if (!this.bodyHideToolsDocs.has(targetDoc)) {
+        targetDoc.body.classList.add("live-reading-active-hide-editing-tools");
+        this.bodyHideToolsDocs.add(targetDoc);
+      }
+    }
+  }
+
+  private clearBodyEditingToolsClasses(): void {
+    for (const doc of Array.from(this.bodyHideToolsDocs)) {
+      doc.body?.classList?.remove("live-reading-active-hide-editing-tools");
+    }
+    this.bodyHideToolsDocs.clear();
+  }
+
+  private notifyModeChangeToPlugins(): void {
+    if (this.dispatchingLayoutChange) return;
+    const ws = this.app.workspace as unknown as {
+      trigger?: (name: string, ...data: unknown[]) => void;
+    };
+    if (typeof ws?.trigger !== "function") return;
+
+    this.dispatchingLayoutChange = true;
+    try {
+      ws.trigger("layout-change");
+    } finally {
+      this.dispatchingLayoutChange = false;
+    }
+  }
+
+  private getRawMode(view: MarkdownView): MarkdownViewModeType {
+    return this.origGetMode ? this.origGetMode.call(view) : view.getMode();
+  }
+
   private restoreNativeStatusIconForView(
     iconHost: HTMLElement,
     activeView: MarkdownView | null
   ): void {
     if (activeView) {
-      if (activeView.getMode() === "preview") {
+      if (this.getRawMode(activeView) === "preview") {
         setIcon(iconHost, "book-open");
         return;
       }
@@ -554,7 +624,7 @@ export default class LiveReadingPlugin extends Plugin {
     }
 
     // If the user explicitly opened Native Reading View, let Obsidian toggle it back to editing.
-    if (view.getMode() === "preview") {
+    if (this.getRawMode(view) === "preview") {
       if (!checking) {
         this.nativeBypassLeaves.delete(view.leaf);
       }
@@ -578,6 +648,10 @@ export default class LiveReadingPlugin extends Plugin {
       MarkdownView.prototype,
       "getState"
     ) as ((this: MarkdownView) => Record<string, unknown>) | undefined;
+    const origGetMode = getPrototypeMethod(
+      MarkdownView.prototype,
+      "getMode"
+    ) as ((this: MarkdownView) => MarkdownViewModeType) | undefined;
 
     if (!origSetState || !origGetState) return;
 
@@ -602,6 +676,28 @@ export default class LiveReadingPlugin extends Plugin {
     ): Promise<void> {
       return handleSetState(this, state, result);
     };
+
+    if (origGetMode) {
+      this.origGetMode = origGetMode;
+      const handleGetMode = this.handleInterceptedGetMode.bind(this, origGetMode);
+      MarkdownView.prototype.getMode = function (this: MarkdownView): MarkdownViewModeType {
+        return handleGetMode(this);
+      };
+    }
+  }
+
+  private handleInterceptedGetMode(
+    origGetMode: (this: MarkdownView) => MarkdownViewModeType,
+    view: MarkdownView
+  ): MarkdownViewModeType {
+    if (
+      this.settings.hideEditingTools &&
+      view.leaf &&
+      this.isLeafActive(view.leaf)
+    ) {
+      return "preview";
+    }
+    return origGetMode.call(view);
   }
 
   private handleInterceptedGetState(
@@ -758,7 +854,7 @@ export default class LiveReadingPlugin extends Plugin {
         this.activateLiveReadingOnView(view);
       } else if (
         this.settings.takeOverNativeToggle &&
-        view.getMode() === "preview"
+        this.getRawMode(view) === "preview"
       ) {
         // Convert already-open Reading View tabs only if user explicitly toggles,
         // so we don't disrupt an existing session unexpectedly on first install.
@@ -776,7 +872,7 @@ export default class LiveReadingPlugin extends Plugin {
       this.settings.scope === "global" &&
       this.globalReadingActive &&
       !this.isLeafActive(leaf) &&
-      view.getMode() === "source"
+      this.getRawMode(view) === "source"
     ) {
       const rec = this.getOrCreateRecord(leaf);
       rec.active = true;
@@ -961,6 +1057,7 @@ export default class LiveReadingPlugin extends Plugin {
   private activateLiveReadingOnView(view: MarkdownView): void {
     const leaf = view.leaf;
     const rec = this.getOrCreateRecord(leaf);
+    const wasAlreadyAttached = rec.domController !== undefined;
     rec.active = true;
 
     const cm = this.getCmView(view);
@@ -991,6 +1088,9 @@ export default class LiveReadingPlugin extends Plugin {
     if (ownerDoc) {
       this.observeMenusInDocument(ownerDoc);
     }
+    if (!wasAlreadyAttached && this.settings.hideEditingTools) {
+      this.notifyModeChangeToPlugins();
+    }
 
     // Re-sync after a tick in case Obsidian asynchronously finishes mounting CM6/header buttons.
     window.setTimeout(() => {
@@ -1008,10 +1108,12 @@ export default class LiveReadingPlugin extends Plugin {
 
   private deactivateLiveReadingOnView(
     view: MarkdownView,
-    restoreSelection: boolean
+    restoreSelection: boolean,
+    notify = true
   ): void {
     const leaf = view.leaf;
     const rec = this.leafRecords.get(leaf);
+    const wasActive = rec?.active === true;
 
     if (rec) {
       rec.active = false;
@@ -1035,6 +1137,9 @@ export default class LiveReadingPlugin extends Plugin {
 
     this.applyViewClasses(view, false, false);
     this.syncHeaderToggleButton(view, false);
+    if (notify && wasActive && this.settings.hideEditingTools) {
+      this.notifyModeChangeToPlugins();
+    }
   }
 
   private applyViewClasses(
@@ -1049,6 +1154,14 @@ export default class LiveReadingPlugin extends Plugin {
     el.toggleClass(
       "live-reading-hide-controls",
       active && this.settings.hideEditControls
+    );
+    el.toggleClass(
+      "live-reading-hide-line-numbers",
+      active && !this.settings.showLineNumbers
+    );
+    el.toggleClass(
+      "live-reading-hide-editing-tools",
+      active && this.settings.hideEditingTools
     );
     el.toggleClass(
       "live-reading-single-click-links",

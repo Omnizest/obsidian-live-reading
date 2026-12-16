@@ -28,8 +28,9 @@ Built around a unified single-pipeline approach, **Live Reading** keeps you insi
 | **Native UI takeover** | Seamlessly takes over `Ctrl/Cmd+E`, the top-right reading/editing button, and the bottom-right status bar mode switcher and menu checkmark. |
 | **Source mode friendly** | Enter from Source mode and press `Ctrl/Cmd+E` again to return to Source mode; switch directly to Source mode anytime from the status bar menu. |
 | **Task checkbox toggling** | Check or uncheck `- [ ]` / `- [x]` tasks (including nested tasks and Callout tasks) while keeping everything else strictly read-only. |
-| **Single-click navigation** | Left-click opens wikilinks `[[...]]`, Markdown links, external URLs, and `#tags`; `Ctrl/Cmd+Click` or middle-click opens in a new tab. |
-| **Native text selection & copy** | Drag-select any text across headings, tables, callouts, and code blocks and press `Ctrl/Cmd+C` without unfolding syntax. |
+| **Single-click navigation** | Left-click opens wikilinks `[[...]]`, Markdown links, external URLs, footnotes, and `#tags`; supports `Ctrl/Cmd+Click` / middle-click (new tab), `Ctrl/Cmd+Alt+Click` (split right), and `Ctrl/Cmd+Alt+Shift+Click` (new window). |
+| **Native text selection & copy** | Drag-select text smoothly across headings, tables, callouts, properties, code blocks, and margins with `Ctrl/Cmd+C` copy, `Ctrl/Cmd+A` select note body, and a clean reading context menu. |
+| **Editing toolbar compatibility** | Automatically hides third-party Markdown editing toolbars (such as Editing Toolbar and cMenu) while reading and restores them when editing. |
 | **Outline & search support** | Clicking Outline headings or jumping to `Ctrl/Cmd+F` matches scrolls smoothly without revealing `#` syntax. |
 | **Tab or global scope** | Per-tab by default, or switch all open Markdown tabs together in global mode. |
 | **Native escape hatch** | Run **Live Reading: Open in native reading view** (or `Alt+Click` the top-right pencil button) whenever you need Obsidian's original HTML reading view. |
@@ -67,9 +68,10 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 
 - **`Ctrl/Cmd + E`**, **top-right book/pencil icon**, or **bottom-right status bar switcher**: Toggle Live Reading on or off.
 - **`Alt + Click`** on the top-right pencil icon (or Command Palette → `Live Reading: Open in native reading view`): Open the current tab in Obsidian's native HTML reading view.
-- **Left-click a link**: Open in the current tab.
-- **`Ctrl/Cmd + Click` or middle-click a link**: Open in a new tab.
-- **`Space` / `Shift + Space`**: Smooth page scroll down or up.
+- **Left-click a link / footnote**: Open in the current tab or jump smoothly between footnote references and definitions.
+- **`Ctrl/Cmd + Click` or middle-click a link**: Open in a new tab (`Ctrl/Cmd + Alt + Click` splits right; `Ctrl/Cmd + Alt + Shift + Click` opens in a new window).
+- **`Space` / `Shift + Space`**: Smooth page scroll down or up (`↑/↓`, `PageUp/PageDown`, `Home/End` also work).
+- **`Ctrl/Cmd + A` / `Escape`**: Select only the current note's body, or clear selection / close context menus.
 
 ---
 
@@ -80,6 +82,8 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 - **Allow toggling task checkboxes** *(default: ON)* — Allow checking or unchecking tasks while in reading mode.
 - **Single-click to open links** *(default: ON)* — Open links and tags on a single left-click.
 - **Hide edit-only controls** *(default: ON)* — Hide `</>` block edit buttons, table row/column add and drag handles, and `+ Add property`.
+- **Show line numbers** *(default: ON)* — Keep editor line numbers visible while reading (when enabled in Obsidian). Turn off to hide line numbers while keeping fold arrows intact.
+- **Hide Markdown editing tools** *(default: ON)* — Report reading mode to Markdown editing plugins (such as Editing Toolbar or cMenu) and automatically hide their toolbars while reading.
 - **Lock inline title** *(default: ON)* — Make the inline note title non-editable while reading.
 - **Show status bar indicator** *(default: ON)* — Display a clickable `Live Reading` badge in the status bar.
 
@@ -87,10 +91,10 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 
 ## How It Works
 
-1. **Per-editor CodeMirror 6 extension (`src/cm-extension.ts`)**: Uses a CM6 `StateField` to provide `EditorState.readOnly`, `EditorView.editable.of(false)`, and a `transactionFilter` that blocks user mutations and pointer selection updates while converting `scrollIntoView` jumps into pure scroll effects and allowing remote sync and intentional checkbox edits.
+1. **Per-editor CodeMirror 6 extension (`src/cm-extension.ts`)**: Uses a CM6 `StateField` to provide `EditorState.readOnly`, `contenteditable="false"` via `EditorView.contentAttributes` (so CM6 never interferes with native browser text selection), and a `transactionFilter` that blocks user mutations and pointer selection updates while converting `scrollIntoView` jumps into pure scroll effects and allowing remote sync and intentional checkbox edits.
 2. **Safe cursor parking (`findSafeCursorPosition`)**: Parks the hidden CM6 selection on a blank line outside YAML frontmatter, code fences, and `$$` math blocks (with plain-text and CSS fallbacks for notes without blank lines) so every syntax element stays fully rendered.
-3. **Capture-phase DOM controller (`src/dom-handler.ts` & `src/link-parser.ts`)**: Intercepts clicks inside `.cm-content` in capture phase to prevent widget, table, or callout edit activation while preserving native browser text selection, folding, copy-code buttons, single-click link opening, and checkbox toggling.
-4. **Native view & UI synchronization (`src/main.ts`)**: Wraps `MarkdownView.prototype.setState` / `getState` and `markdown:toggle-preview`, keeping both the top-right view toggle button and the bottom-right status bar switcher and popup menu in sync.
+3. **Capture-phase DOM controller (`src/dom-handler.ts` & `src/link-parser.ts`)**: Intercepts clicks inside `.cm-content` in capture phase to prevent widget, table, or callout edit activation while preserving native browser text selection, reading context menus, keyboard scrolling, folding, copy-code buttons, single-click link/footnote opening, and checkbox toggling.
+4. **Native view & UI synchronization (`src/main.ts` & `src/menu-patcher.ts`)**: Wraps `MarkdownView.prototype.setState` / `getState` / `getMode` and `markdown:toggle-preview`, keeping the top-right toggle button, bottom-right status bar switcher and popup menu, and third-party editing toolbar plugins cleanly in sync.
 
 ---
 
@@ -100,7 +104,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 npm install
 npm run typecheck   # TypeScript strict type checking
 npm run lint        # Obsidian official ESLint review checks
-npm test            # Run automated unit & regression tests (36 cases)
+npm test            # Run automated unit & regression tests (55 cases)
 npm run build       # Build production main.js bundle
 npm run dev         # Watch mode for active development
 ```

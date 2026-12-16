@@ -104,6 +104,35 @@
   display: none !important;
 }
 
+/* 3b. Optional: hide editor line numbers when "Show line numbers" is turned off
+   (keeps .cm-foldGutter fold arrows completely intact) */
+.is-live-reading.live-reading-hide-line-numbers .cm-gutters .cm-lineNumbers {
+  display: none !important;
+}
+
+/* 3c. Defensive CSS fallback: hide Markdown editing toolbars (e.g. Editing Toolbar, cMenu)
+   when "Hide Markdown editing tools" is enabled (works for both leaf-mounted & body-mounted bars) */
+.is-live-reading.live-reading-hide-editing-tools #editingToolbarModalBar,
+.is-live-reading.live-reading-hide-editing-tools #editingToolbarPopoverBar,
+.is-live-reading.live-reading-hide-editing-tools .editingToolbarModalBar,
+.is-live-reading.live-reading-hide-editing-tools .editingToolbarPopoverBar,
+.is-live-reading.live-reading-hide-editing-tools .editing-toolbar,
+.is-live-reading.live-reading-hide-editing-tools #cMenuToolbarModalBar,
+.is-live-reading.live-reading-hide-editing-tools .cMenuToolbarModalBar,
+.is-live-reading.live-reading-hide-editing-tools #cMenuModalBar,
+.is-live-reading.live-reading-hide-editing-tools .cMenuModalBar,
+body.live-reading-active-hide-editing-tools #editingToolbarModalBar,
+body.live-reading-active-hide-editing-tools #editingToolbarPopoverBar,
+body.live-reading-active-hide-editing-tools .editingToolbarModalBar,
+body.live-reading-active-hide-editing-tools .editingToolbarPopoverBar,
+body.live-reading-active-hide-editing-tools > .editing-toolbar,
+body.live-reading-active-hide-editing-tools #cMenuToolbarModalBar,
+body.live-reading-active-hide-editing-tools .cMenuToolbarModalBar,
+body.live-reading-active-hide-editing-tools #cMenuModalBar,
+body.live-reading-active-hide-editing-tools .cMenuModalBar {
+  display: none !important;
+}
+
 /* 5. Single-click links cursor affordance */
 .is-live-reading.live-reading-single-click-links .cm-hmd-internal-link,
 .is-live-reading.live-reading-single-click-links .cm-link,

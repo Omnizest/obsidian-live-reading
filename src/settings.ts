@@ -14,6 +14,10 @@ export interface LiveReadingSettings {
   singleClickLinks: boolean;
   /** Hide edit-only affordances (edit-block buttons, table add/drag handles, cursor, active line). */
   hideEditControls: boolean;
+  /** Keep editor line numbers visible in Live Reading mode (when enabled in Obsidian). */
+  showLineNumbers: boolean;
+  /** Report reading mode to Markdown editing toolbar plugins and hide their toolbars in Live Reading. */
+  hideEditingTools: boolean;
   /** Prevent editing the inline note title while in Live Reading mode. */
   lockInlineTitle: boolean;
   /** Show a clickable Live Reading badge in the status bar. */
@@ -26,6 +30,8 @@ export const DEFAULT_SETTINGS: LiveReadingSettings = {
   allowCheckboxToggle: true,
   singleClickLinks: true,
   hideEditControls: true,
+  showLineNumbers: true,
+  hideEditingTools: true,
   lockInlineTitle: true,
   showStatusBadge: true,
 };
@@ -114,6 +120,36 @@ export class LiveReadingSettingTab extends PluginSettingTab {
             this.plugin.settings.hideEditControls = value;
             await this.plugin.saveSettings();
             this.plugin.refreshAllViews();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Show line numbers")
+      .setDesc(
+        "Keep editor line numbers visible while in reading mode (when enabled in Obsidian's editor settings). Turn off to hide line numbers like native reading view."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.showLineNumbers)
+          .onChange(async (value) => {
+            this.plugin.settings.showLineNumbers = value;
+            await this.plugin.saveSettings();
+            this.plugin.refreshAllViews();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Hide Markdown editing tools")
+      .setDesc(
+        "Report reading mode to Markdown editing plugins (such as Editing Toolbar or cMenu) and hide their editing toolbars while in reading mode."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.hideEditingTools)
+          .onChange(async (value) => {
+            this.plugin.settings.hideEditingTools = value;
+            await this.plugin.saveSettings();
+            this.plugin.refreshAllViews(true);
           })
       );
 

@@ -155,6 +155,8 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
   let plugin;
   let leaves;
   let activeLeaf;
+  let workspaceEvents;
+  let triggeredEvents;
 
   const isLiveReadingActive = (view) =>
     view.editor.cm.state.readOnly === true &&
@@ -201,6 +203,8 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
   beforeEach(async () => {
     leaves = [];
     activeLeaf = null;
+    workspaceEvents = new Map();
+    triggeredEvents = [];
 
     const app = {
       commands: {
@@ -224,7 +228,17 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
         },
       },
       workspace: {
-        on: () => ({}),
+        on: (name, cb) => {
+          if (!workspaceEvents.has(name)) workspaceEvents.set(name, []);
+          workspaceEvents.get(name).push(cb);
+          return {};
+        },
+        trigger: (name, ...args) => {
+          triggeredEvents.push(name);
+          for (const cb of workspaceEvents.get(name) ?? []) {
+            cb(...args);
+          }
+        },
         onLayoutReady: (cb) => cb(),
         getActiveViewOfType: () => activeLeaf?.view ?? null,
         iterateAllLeaves: (cb) => {
@@ -250,12 +264,14 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     const view = leaf.view;
 
     await view.setState({ file: "A.md", mode: "preview" }, { history: false });
-    assert.equal(view.getMode(), "source", "Underlying mode stays CM6 Live Preview");
+    assert.equal(view.getState().mode, "source", "Underlying mode stays CM6 Live Preview");
+    assert.equal(view.getMode(), "preview", "External getMode() reports preview so editing toolbars hide");
     assert.equal(view.getState().source, false);
     assert.equal(view.getState().liveReading, true);
     assert.equal(isLiveReadingActive(view), true);
 
     await plugin.toggleLiveReading(view);
+    assert.equal(view.getMode(), "source");
     assert.equal(view.getState().liveReading, undefined);
     assert.equal(isLiveReadingActive(view), false);
   });
@@ -320,7 +336,8 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     await view.setState({ file: "A.md", mode: "source", source: false }, { history: false });
     // Next Reading toggle should take over again
     await view.setState({ file: "A.md", mode: "preview" }, { history: false });
-    assert.equal(view.getMode(), "source");
+    assert.equal(view.getState().mode, "source");
+    assert.equal(view.getMode(), "preview");
     assert.equal(isLiveReadingActive(view), true);
   });
 
@@ -392,13 +409,134 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     assert.equal(isLiveReadingActive(view), true);
   });
 
+  it("controls line numbers visibility via showLineNumbers setting (default true)", async () => {
+    const leaf = createTab({ file: "A.md", mode: "source", source: false });
+    const view = leaf.view;
+
+    assert.equal(plugin.settings.showLineNumbers, true);
+    await plugin.toggleLiveReading(view);
+    assert.equal(
+      view.containerEl.classList.contains("live-reading-hide-line-numbers"),
+      false,
+      "Line numbers stay visible by default"
+    );
+
+    plugin.settings.showLineNumbers = false;
+    plugin.refreshAllViews();
+    assert.equal(
+      view.containerEl.classList.contains("live-reading-hide-line-numbers"),
+      true,
+      "Turning off showLineNumbers hides line numbers in Live Reading"
+    );
+
+    plugin.settings.showLineNumbers = true;
+    plugin.refreshAllViews();
+    assert.equal(
+      view.containerEl.classList.contains("live-reading-hide-line-numbers"),
+      false
+    );
+
+    // Exiting Live Reading always removes hide-line-numbers class
+    plugin.settings.showLineNumbers = false;
+    plugin.refreshAllViews();
+    await plugin.toggleLiveReading(view);
+    assert.equal(
+      view.containerEl.classList.contains("live-reading-hide-line-numbers"),
+      false
+    );
+  });
+
+  it("hides Markdown editing tools via getMode()='preview', layout-change notification, and CSS classes (default true)", async () => {
+    const leafA = createTab({ file: "A.md", mode: "source", source: false });
+    const leafB = createTab({ file: "B.md", mode: "source", source: false });
+    activeLeaf = leafA;
+
+    // Simulate a third-party editing toolbar plugin listening to layout-change
+    const toolbarModesSeen = [];
+    plugin.app.workspace.on("layout-change", () => {
+      const v = plugin.app.workspace.getActiveViewOfType();
+      toolbarModesSeen.push(v?.getMode() ?? null);
+    });
+
+    assert.equal(plugin.settings.hideEditingTools, true);
+    await plugin.toggleLiveReading(leafA.view);
+
+    assert.equal(leafA.view.getMode(), "preview");
+    assert.equal(leafB.view.getMode(), "source");
+    assert.equal(
+      leafA.view.containerEl.classList.contains("live-reading-hide-editing-tools"),
+      true
+    );
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      true
+    );
+    assert.ok(
+      toolbarModesSeen.includes("preview"),
+      "Third-party editing toolbar listener must be notified with mode='preview'"
+    );
+
+    // Ctrl+E (`markdown:toggle-preview`) must still exit Live Reading cleanly despite proxied getMode()
+    const toggleCmd = plugin.app.commands.commands["markdown:toggle-preview"];
+    assert.equal(toggleCmd.checkCallback(true), true);
+    toggleCmd.checkCallback(false);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(isLiveReadingActive(leafA.view), false);
+    assert.equal(leafA.view.getMode(), "source");
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      false
+    );
+    assert.equal(
+      toolbarModesSeen[toolbarModesSeen.length - 1],
+      "source",
+      "Third-party editing toolbar listener must be notified with mode='source' on exit"
+    );
+
+    // Re-enter Live Reading, then switch active leaf to normal Live Preview tab B
+    await plugin.toggleLiveReading(leafA.view);
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      true
+    );
+    activeLeaf = leafB;
+    plugin.updateStatusBar();
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      false,
+      "Switching to an editing tab must immediately restore global body-mounted editing toolbars"
+    );
+
+    // Switch back to tab A and turn off hideEditingTools setting
+    activeLeaf = leafA;
+    plugin.updateStatusBar();
+    assert.equal(leafA.view.getMode(), "preview");
+    plugin.settings.hideEditingTools = false;
+    plugin.refreshAllViews(true);
+    assert.equal(leafA.view.getMode(), "source");
+    assert.equal(
+      leafA.view.containerEl.classList.contains("live-reading-hide-editing-tools"),
+      false
+    );
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      false
+    );
+  });
+
   it("cleans up all active views and prototype patches on unload()", async () => {
     const leaf = createTab({ file: "A.md", mode: "source", source: false });
     await plugin.toggleLiveReading(leaf.view);
     assert.equal(isLiveReadingActive(leaf.view), true);
+    assert.equal(leaf.view.getMode(), "preview");
 
     plugin.onunload();
     assert.equal(isLiveReadingActive(leaf.view), false);
+    assert.equal(leaf.view.getMode(), "source");
     assert.equal(leaf.view.containerEl.classList.contains("is-live-reading"), false);
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      false
+    );
   });
 });
