@@ -2,6 +2,12 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.3] - 2026-12-16
+
+### Added
+- **Show line numbers setting** *(enabled by default)*: Added a **Show line numbers** toggle in settings. Keep it on to preserve line numbers from Live Preview, or turn it off to hide line numbers in reading mode while keeping heading and list fold arrows intact.
+- **Hide Markdown editing tools setting** *(enabled by default)*: Added a **Hide Markdown editing tools** toggle in settings so third-party Markdown editing toolbars (such as Editing Toolbar and cMenu, including fixed and selection-following bars) automatically hide in reading mode and reappear when returning to editing mode or switching to an editing tab.
+
 ## [1.0.2] - 2026-12-13
 
 ### Fixed
