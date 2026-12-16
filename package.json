@@ -1,6 +1,6 @@
 {
   "name": "obsidian-live-reading",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Keep Obsidian Reading Mode 100% consistent with Live Preview — zero layout shift, read-only browsing without revealing Markdown syntax.",
   "main": "main.js",
   "scripts": {

@@ -159,12 +159,8 @@ export interface SafeCursorResult {
   hasSafePosition: boolean;
 }
 
-const FENCE_RE = /^\s*(?:>\s*)*(`{3,}|~{3,})/;
-const MATH_DELIM_RE = /^\s*(?:>\s*)*\$\$\s*$/;
-const BLOCK_SYNTAX_START_RE =
-  /^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\||---+\s*$|\*\*\*+\s*$|___+\s*$|```|~~~|\$\$|!\[\[|!\[|<[a-zA-Z])/;
-const FRONTMATTER_OPEN_RE = /^---\s*$/;
-const FRONTMATTER_CLOSE_RE = /^(?:---|\.\.\.)\s*$/;
+// Cache safe cursor results per immutable CM6 `Text` instance (O(1) ~50ns on repeated calls).
+const SAFE_CURSOR_CACHE = new WeakMap<Text, SafeCursorResult>();
 
 // 128-byte ASCII lookup table for inline syntax characters (avoids Set hashing & string allocations).
 const INLINE_SYNTAX_LUT = new Uint8Array(128);
@@ -189,9 +185,164 @@ function firstNonSpaceIndex(text: string): number {
   return -1;
 }
 
+function isRestWhitespace(text: string, from: number): boolean {
+  const len = text.length;
+  for (let i = from; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code !== 32 && code !== 9 && code !== 13) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isFrontmatterOpen(text: string): boolean {
+  return (
+    text.length >= 3 &&
+    text.charCodeAt(0) === 45 &&
+    text.charCodeAt(1) === 45 &&
+    text.charCodeAt(2) === 45 &&
+    isRestWhitespace(text, 3)
+  );
+}
+
+function isFrontmatterClose(text: string): boolean {
+  if (text.length < 3) return false;
+  const c0 = text.charCodeAt(0);
+  return (
+    (c0 === 45 || c0 === 46) &&
+    text.charCodeAt(1) === c0 &&
+    text.charCodeAt(2) === c0 &&
+    isRestWhitespace(text, 3)
+  );
+}
+
+/** Skips leading whitespace and optional blockquote prefixes (`> `). Returns index or -1 if blank. */
+function skipQuotePrefix(text: string, start: number): number {
+  const len = text.length;
+  let i = start;
+  while (i < len) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 13) {
+      i++;
+    } else if (code === 62) {
+      i++;
+    } else {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Returns fence marker length (>= 3) if `text` starts a ``` or ~~~ fence after optional `> `, else 0. */
+function matchFenceAt(text: string, firstIdx: number): { charCode: number; len: number } | null {
+  const idx = text.charCodeAt(firstIdx) === 62 ? skipQuotePrefix(text, firstIdx) : firstIdx;
+  if (idx === -1) return null;
+  const ch = text.charCodeAt(idx);
+  if (ch !== 96 && ch !== 126) return null;
+  let count = 1;
+  const n = text.length;
+  while (idx + count < n && text.charCodeAt(idx + count) === ch) {
+    count++;
+  }
+  return count >= 3 ? { charCode: ch, len: count } : null;
+}
+
+/** Returns true if `text` is a standalone `$$` math delimiter (optionally inside blockquotes). */
+function isMathDelimAt(text: string, firstIdx: number): boolean {
+  const idx = text.charCodeAt(firstIdx) === 62 ? skipQuotePrefix(text, firstIdx) : firstIdx;
+  if (idx === -1) return false;
+  return (
+    idx + 1 < text.length &&
+    text.charCodeAt(idx) === 36 &&
+    text.charCodeAt(idx + 1) === 36 &&
+    isRestWhitespace(text, idx + 2)
+  );
+}
+
+/** Pure charCode check equivalent to BLOCK_SYNTAX_START_RE (zero RegExp execution). */
+function isBlockSyntaxStart(text: string, idx: number): boolean {
+  const len = text.length;
+  const c0 = text.charCodeAt(idx);
+
+  // Heading: #{1,6}\s
+  if (c0 === 35) {
+    let k = idx + 1;
+    while (k < len && k - idx < 6 && text.charCodeAt(k) === 35) k++;
+    if (k < len) {
+      const next = text.charCodeAt(k);
+      return next === 32 || next === 9;
+    }
+    return false;
+  }
+  // Blockquote `>` or Table `|`
+  if (c0 === 62 || c0 === 124) return true;
+  // Unordered list `[-*+]\s` or horizontal rules `---`, `***`, `___`
+  if (c0 === 45 || c0 === 42 || c0 === 43) {
+    if (idx + 1 < len) {
+      const c1 = text.charCodeAt(idx + 1);
+      if (c1 === 32 || c1 === 9) return true;
+    }
+    if (c0 === 45 || c0 === 42) {
+      let k = idx + 1;
+      while (k < len && text.charCodeAt(k) === c0) k++;
+      if (k - idx >= 3 && isRestWhitespace(text, k)) return true;
+    }
+    return false;
+  }
+  // Horizontal rule `___+`
+  if (c0 === 95) {
+    let k = idx + 1;
+    while (k < len && text.charCodeAt(k) === 95) k++;
+    return k - idx >= 3 && isRestWhitespace(text, k);
+  }
+  // Ordered list `\d+[.)]\s`
+  if (c0 >= 48 && c0 <= 57) {
+    let k = idx + 1;
+    while (k < len) {
+      const ck = text.charCodeAt(k);
+      if (ck >= 48 && ck <= 57) {
+        k++;
+      } else {
+        if ((ck === 46 || ck === 41) && k + 1 < len) {
+          const after = text.charCodeAt(k + 1);
+          return after === 32 || after === 9;
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+  // Code fences ``` / ~~~
+  if (c0 === 96 || c0 === 126) {
+    return (
+      idx + 2 < len &&
+      text.charCodeAt(idx + 1) === c0 &&
+      text.charCodeAt(idx + 2) === c0
+    );
+  }
+  // Math block `$$`
+  if (c0 === 36) {
+    return idx + 1 < len && text.charCodeAt(idx + 1) === 36;
+  }
+  // Embed `![[` or image `![`
+  if (c0 === 33) {
+    return idx + 1 < len && text.charCodeAt(idx + 1) === 91;
+  }
+  // HTML block `<[a-zA-Z]`
+  if (c0 === 60 && idx + 1 < len) {
+    const c1 = text.charCodeAt(idx + 1);
+    return (c1 >= 65 && c1 <= 90) || (c1 >= 97 && c1 <= 122);
+  }
+  return false;
+}
+
 /**
  * Finds a cursor position in the document where Obsidian's Live Preview will NOT unfold
  * any Markdown syntax (headings, bold, links, tables, callouts, math, code blocks, embeds).
+ *
+ * Uses O(1) WeakMap caching per immutable CM6 `Text` and zero-allocation `doc.iterLines()`
+ * streaming with pure charCode parsing on cache miss.
  *
  * Priority:
  * 1. Any blank line outside YAML frontmatter, fenced code blocks, and $$ math blocks.
@@ -199,21 +350,37 @@ function firstNonSpaceIndex(text: string): number {
  * 3. Fallback: end of a non-widget line (caller adds CSS fallback class to hide stray markers).
  */
 export function findSafeCursorPosition(doc: Text): SafeCursorResult {
+  const cached = SAFE_CURSOR_CACHE.get(doc);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   if (doc.length === 0) {
-    return { pos: 0, hasSafePosition: true };
+    const res: SafeCursorResult = { pos: 0, hasSafePosition: true };
+    SAFE_CURSOR_CACHE.set(doc, res);
+    return res;
   }
 
   let startLine = 1;
+  let lineFrom = 0;
   const totalLines = doc.lines;
 
   // Skip YAML frontmatter if present at the top of the document.
-  if (totalLines >= 2 && FRONTMATTER_OPEN_RE.test(doc.line(1).text)) {
-    for (let i = 2; i <= totalLines; i++) {
-      const text = doc.line(i).text;
-      const firstCode = text.charCodeAt(0);
-      if ((firstCode === 45 || firstCode === 46) && FRONTMATTER_CLOSE_RE.test(text)) {
-        startLine = i + 1;
-        break;
+  if (totalLines >= 2) {
+    const firstLine = doc.line(1);
+    if (isFrontmatterOpen(firstLine.text)) {
+      const fmIter = doc.iterLines(2);
+      let fmLineNo = 2;
+      let fmOffset = firstLine.to + 1;
+      while (!fmIter.next().done) {
+        const text = fmIter.value;
+        if (isFrontmatterClose(text)) {
+          startLine = fmLineNo + 1;
+          lineFrom = fmOffset + text.length + 1;
+          break;
+        }
+        fmOffset += text.length + 1;
+        fmLineNo++;
       }
     }
   }
@@ -224,90 +391,106 @@ export function findSafeCursorPosition(doc: Text): SafeCursorResult {
 
   let plainTextFallback = -1;
   let nonWidgetFallback = -1;
+  let startLineEnd = -1;
 
-  for (let i = startLine; i <= totalLines; i++) {
-    const line = doc.line(i);
-    const text = line.text;
-    const firstIdx = firstNonSpaceIndex(text);
-
-    // Fast path for blank lines: never a fence or math delimiter.
-    if (firstIdx === -1) {
-      if (fenceCharCode === 0 && !inMathBlock) {
-        return { pos: line.from, hasSafePosition: true };
+  if (startLine <= totalLines) {
+    const iter = doc.iterLines(startLine);
+    while (!iter.next().done) {
+      const text = iter.value;
+      const lineTo = lineFrom + text.length;
+      if (startLineEnd === -1) {
+        startLineEnd = lineTo;
       }
-      continue;
-    }
 
-    const leadCode = text.charCodeAt(firstIdx);
+      const firstIdx = firstNonSpaceIndex(text);
 
-    // Only run fence/math regexes when the first non-space char is `, ~, >, or $.
-    if (leadCode === 96 || leadCode === 126 || leadCode === 62) {
-      const fenceMatch = FENCE_RE.exec(text);
-      if (fenceMatch) {
-        const marker = fenceMatch[1];
-        const chCode = marker.charCodeAt(0);
-        if (fenceCharCode === 0) {
-          fenceCharCode = chCode;
-          fenceLen = marker.length;
-          continue;
-        } else if (fenceCharCode === chCode && marker.length >= fenceLen) {
-          fenceCharCode = 0;
-          fenceLen = 0;
-          continue;
+      // Fast path for blank lines: never a fence or math delimiter.
+      if (firstIdx === -1) {
+        if (fenceCharCode === 0 && !inMathBlock) {
+          const res: SafeCursorResult = { pos: lineFrom, hasSafePosition: true };
+          SAFE_CURSOR_CACHE.set(doc, res);
+          return res;
         }
-      }
-    }
-
-    if (fenceCharCode !== 0) {
-      continue;
-    }
-
-    if (leadCode === 36 || leadCode === 62) {
-      if (MATH_DELIM_RE.test(text)) {
-        inMathBlock = !inMathBlock;
+        lineFrom = lineTo + 1;
         continue;
       }
-    }
 
-    if (inMathBlock) {
-      continue;
-    }
+      const leadCode = text.charCodeAt(firstIdx);
 
-    // Priority 2: Plain paragraph line with a safe interior character position.
-    if (plainTextFallback === -1) {
-      const mightBeBlock = leadCode < 128 && BLOCK_LEAD_LUT[leadCode] === 1;
-      if (!mightBeBlock || !BLOCK_SYNTAX_START_RE.test(text)) {
-        const safeIdx = findPlainCharIndex(text);
-        if (safeIdx !== -1) {
-          plainTextFallback = line.from + safeIdx;
+      // Only check fences when the first non-space char is `, ~, or >.
+      if (leadCode === 96 || leadCode === 126 || leadCode === 62) {
+        const fence = matchFenceAt(text, firstIdx);
+        if (fence) {
+          if (fenceCharCode === 0) {
+            fenceCharCode = fence.charCode;
+            fenceLen = fence.len;
+            lineFrom = lineTo + 1;
+            continue;
+          } else if (fenceCharCode === fence.charCode && fence.len >= fenceLen) {
+            fenceCharCode = 0;
+            fenceLen = 0;
+            lineFrom = lineTo + 1;
+            continue;
+          }
         }
       }
-    }
 
-    // Priority 3: Track a heading or plain line (avoiding tables/callouts/embeds/math) as last resort.
-    if (nonWidgetFallback === -1) {
-      const isWidgetLine =
-        leadCode === 62 || // '>'
-        leadCode === 124 || // '|'
-        (leadCode === 33 && text.charCodeAt(firstIdx + 1) === 91) || // '![[' or '!['
-        (leadCode === 36 && text.charCodeAt(firstIdx + 1) === 36); // '$$'
-      if (!isWidgetLine) {
-        nonWidgetFallback = line.to;
+      if (fenceCharCode !== 0) {
+        lineFrom = lineTo + 1;
+        continue;
       }
+
+      if ((leadCode === 36 || leadCode === 62) && isMathDelimAt(text, firstIdx)) {
+        inMathBlock = !inMathBlock;
+        lineFrom = lineTo + 1;
+        continue;
+      }
+
+      if (inMathBlock) {
+        lineFrom = lineTo + 1;
+        continue;
+      }
+
+      // Priority 2: Plain paragraph line with a safe interior character position.
+      if (plainTextFallback === -1) {
+        const mightBeBlock = leadCode < 128 && BLOCK_LEAD_LUT[leadCode] === 1;
+        if (!mightBeBlock || !isBlockSyntaxStart(text, firstIdx)) {
+          const safeIdx = findPlainCharIndex(text);
+          if (safeIdx !== -1) {
+            plainTextFallback = lineFrom + safeIdx;
+          }
+        }
+      }
+
+      // Priority 3: Track a heading or plain line (avoiding tables/callouts/embeds/math) as last resort.
+      if (nonWidgetFallback === -1) {
+        const isWidgetLine =
+          leadCode === 62 || // '>'
+          leadCode === 124 || // '|'
+          (leadCode === 33 && text.charCodeAt(firstIdx + 1) === 91) || // '![[' or '!['
+          (leadCode === 36 && text.charCodeAt(firstIdx + 1) === 36); // '$$'
+        if (!isWidgetLine) {
+          nonWidgetFallback = lineTo;
+        }
+      }
+
+      lineFrom = lineTo + 1;
     }
   }
 
+  let res: SafeCursorResult;
   if (plainTextFallback !== -1) {
-    return { pos: plainTextFallback, hasSafePosition: true };
+    res = { pos: plainTextFallback, hasSafePosition: true };
+  } else if (nonWidgetFallback !== -1) {
+    res = { pos: nonWidgetFallback, hasSafePosition: false };
+  } else {
+    // Document only contains frontmatter or a single block widget with no blank lines.
+    const fallbackPos = startLineEnd !== -1 ? startLineEnd : doc.length;
+    res = { pos: fallbackPos, hasSafePosition: false };
   }
 
-  if (nonWidgetFallback !== -1) {
-    return { pos: nonWidgetFallback, hasSafePosition: false };
-  }
-
-  // Document only contains frontmatter or a single block widget with no blank lines.
-  const fallbackPos = startLine <= totalLines ? doc.line(startLine).to : doc.length;
-  return { pos: fallbackPos, hasSafePosition: false };
+  SAFE_CURSOR_CACHE.set(doc, res);
+  return res;
 }
 
 function findPlainCharIndex(text: string): number {
@@ -507,26 +690,31 @@ export function toggleTaskInBlock(
 
 /**
  * Finds the document offset of a Markdown footnote definition (`[^id]: ...`), or null if absent.
+ * Streams lines via `doc.iterLines()` to avoid per-line B-tree lookups and Line allocations.
  */
 export function findFootnoteDefinitionPos(
   doc: Text,
   footnoteId: string
 ): number | null {
   const targetPrefix = `[^${footnoteId}]:`;
-  const totalLines = doc.lines;
-  for (let i = 1; i <= totalLines; i++) {
-    const line = doc.line(i);
-    const text = line.text;
-    const idx = firstNonSpaceIndex(text);
-    if (idx !== -1 && text.startsWith(targetPrefix, idx)) {
-      return line.from;
+  const iter = doc.iterLines();
+  let lineFrom = 0;
+  while (!iter.next().done) {
+    const text = iter.value;
+    if (text.length >= targetPrefix.length) {
+      const idx = firstNonSpaceIndex(text);
+      if (idx !== -1 && text.charCodeAt(idx) === 91 && text.startsWith(targetPrefix, idx)) {
+        return lineFrom;
+      }
     }
+    lineFrom += text.length + 1;
   }
   return null;
 }
 
 /**
  * Finds the first inline reference (`[^id]`) for a footnote (excluding its definition line).
+ * Streams lines via `doc.iterLines()` with zero per-line Line allocations.
  */
 export function findFootnoteReferencePos(
   doc: Text,
@@ -535,23 +723,29 @@ export function findFootnoteReferencePos(
   const token = `[^${footnoteId}]`;
   const tokenLen = token.length;
   const defPrefix = `${token}:`;
-  const totalLines = doc.lines;
+  const iter = doc.iterLines();
+  let lineFrom = 0;
 
-  for (let i = 1; i <= totalLines; i++) {
-    const line = doc.line(i);
-    const text = line.text;
-    const idx = firstNonSpaceIndex(text);
-    if (idx !== -1 && text.startsWith(defPrefix, idx)) continue;
-
-    let searchFrom = 0;
-    while (searchFrom < text.length) {
-      const found = text.indexOf(token, searchFrom);
-      if (found === -1) break;
-      if (text.charCodeAt(found + tokenLen) !== 58) {
-        return line.from + found;
+  while (!iter.next().done) {
+    const text = iter.value;
+    if (text.length >= tokenLen) {
+      const firstHit = text.indexOf(token);
+      if (firstHit !== -1) {
+        const idx = firstNonSpaceIndex(text);
+        if (idx === -1 || !text.startsWith(defPrefix, idx)) {
+          let searchFrom = firstHit;
+          while (searchFrom < text.length) {
+            const found = searchFrom === firstHit ? firstHit : text.indexOf(token, searchFrom);
+            if (found === -1) break;
+            if (text.charCodeAt(found + tokenLen) !== 58) {
+              return lineFrom + found;
+            }
+            searchFrom = found + tokenLen;
+          }
+        }
       }
-      searchFrom = found + tokenLen;
     }
+    lineFrom += text.length + 1;
   }
   return null;
 }

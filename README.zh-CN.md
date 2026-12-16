@@ -30,7 +30,7 @@
 | **支持勾选任务清单** | 阅读模式下可直接点击勾选/取消 `- [ ]` / `- [x]`（含嵌套任务和 Callout 内任务），其余内容严格只读。 |
 | **单击直接打开链接** | 左键单击打开双链 `[[...]]`、Markdown 链接、外链、脚注和 `#标签`；支持 `Ctrl/Cmd+点击` 或中键（新标签页）、`Ctrl/Cmd+Alt+点击`（右侧分栏）及 `Ctrl/Cmd+Alt+Shift+点击`（新窗口）。 |
 | **原生划词复制与右键菜单** | 支持跨标题、表格、Callout、属性区、代码块及留白边距流畅拖选并 `Ctrl/Cmd+C` 复制，`Ctrl/Cmd+A` 仅全选正文，并提供干净的阅读态右键菜单。 |
-| **兼容第三方编辑工具栏** | 进入阅读模式时自动隐藏 Editing Toolbar、cMenu 等 Markdown 编辑工具栏，切回编辑模式或编辑标签页时自动恢复。 |
+| **兼容第三方编辑工具栏** | 进入阅读模式时纯视觉隐藏 Editing Toolbar（顶部/固定/cMenu/跟随全模式）、cMenu、Highlightr 及其他 Markdown 格式/划词工具栏，同时保留占位高度，切换零上下抖动。 |
 | **大纲与搜索兼容** | 点击大纲标题或 `Ctrl/Cmd+F` 搜索跳转时会平滑滚动到目标位置，不会展开标题源码。 |
 | **单标签 / 全局作用域** | 默认按当前标签页独立切换，也可在设置中改为所有 Markdown 标签页同步切换。 |
 | **保留原生阅读视图入口** | 如需使用 Obsidian 原生 HTML 阅读视图，执行命令 **Live Reading: Open in native reading view** 或 `Alt+点击` 右上角铅笔图标即可。 |
@@ -83,7 +83,7 @@ npm run build
 - **Single-click to open links**（默认开启）：左键单击打开链接和标签。
 - **Hide edit-only controls**（默认开启）：隐藏代码块/Callout 右上角 `</>` 编辑按钮、表格增删/拖拽手柄及 `+ 添加属性` 按钮。
 - **Show line numbers**（默认开启）：在阅读模式下保持显示编辑器行号（需 Obsidian 已开启行号）；关闭后像原生阅读视图一样隐藏行号，同时保留折叠箭头。
-- **Hide Markdown editing tools**（默认开启）：在阅读模式下向 Editing Toolbar、cMenu 等编辑工具插件通知阅读状态并自动隐藏其编辑工具栏。
+- **Hide Markdown editing tools**（默认开启）：在阅读模式下纯视觉隐藏 Editing Toolbar（全部位置模式）、cMenu 及各类 Markdown 编辑/划词工具栏，并保留顶部工具栏原有占位高度，彻底避免正文上下抖动。
 - **Lock inline title**（默认开启）：阅读模式下锁定顶部行内文件名标题防误改。
 - **Show status bar indicator**（默认开启）：在底部状态栏显示可点击的 `Live Reading` 指示徽章。
 
@@ -94,7 +94,7 @@ npm run build
 1. **按编辑器实例隔离的 CM6 扩展（`src/cm-extension.ts`）**：通过 CodeMirror 6 `StateField` 为每个编辑器独立提供 `EditorState.readOnly`、`EditorView.contentAttributes` 的 `contenteditable="false"`（不干扰浏览器原生划词选区）和 `transactionFilter`，拦截用户输入和选区跳转，把大纲/搜索的 `scrollIntoView` 转为纯滚动效果，同时放行外部文件同步和任务勾选修改。
 2. **安全光标停靠（`findSafeCursorPosition`）**：进入阅读模式时自动把隐藏的 CM6 光标停靠到 YAML Frontmatter、代码块、块级公式之外的安全空行（无空行文档自动降级到纯文本位点或 CSS 兜底），保证全文所有元素维持完整渲染态。
 3. **捕获阶段 DOM 交互层（`src/dom-handler.ts` & `src/link-parser.ts`）**：在捕获阶段拦截 `.cm-content` 内会触发编辑或源码展开的点击事件，同时保留浏览器原生划词复制、阅读态右键菜单、键盘滚屏、标题/Callout 折叠、复制代码按钮、单击链接/脚注跳转与任务勾选。
-4. **原生视图与界面同步（`src/main.ts` & `src/menu-patcher.ts`）**：接管 `MarkdownView.prototype.setState` / `getState` / `getMode` 与 `markdown:toggle-preview`，同步顶部切换按钮、底部状态栏图标及弹出菜单对勾状态，并向第三方编辑工具栏插件通知阅读状态。
+4. **原生视图、工具栏与界面同步（`src/main.ts`、`src/menu-patcher.ts` 与 `src/toolbar-detector.ts`）**：接管 `MarkdownView.prototype.setState` / `getState` 与 `markdown:toggle-preview`，同步顶部切换按钮、底部状态栏图标及弹出菜单对勾状态，并以零抖动方式通用隐藏已知及未知的 Markdown 编辑工具栏。
 
 ---
 
@@ -104,7 +104,7 @@ npm run build
 npm install
 npm run typecheck   # TypeScript 严格类型检查
 npm run lint        # Obsidian 官方 eslint-plugin-obsidianmd 审核检查
-npm test            # 运行全部自动化单元测试与回归测试（55 项）
+npm test            # 运行全部自动化单元测试与回归测试（61 项）
 npm run build       # 构建生产版 main.js
 npm run dev         # 开发监听模式
 ```

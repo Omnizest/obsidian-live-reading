@@ -5,20 +5,102 @@ export type ResolvedLink =
 
 const EXTERNAL_SCHEME_RE = /^(?:https?|obsidian|mailto|file|ftp|tel):/i;
 const TRAILING_PUNCT_RE = /[.,;:!?'"，。；：！？、》】）]+$/;
-const WIKI_RE = /\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 const URL_RE = /<?((?:https?|obsidian|ftp):\/\/[^\s<>]+|mailto:[^\s<>]+)>?/gi;
-const TAG_RE = /(?:^|[\s([{"'（【])(#[\p{L}\p{N}_/-]+)/gu;
-const PURE_DIGITS_TAG_RE = /^#\d+$/;
+const TAG_UNICODE_CHAR_RE = /[\p{L}\p{N}_/-]/u;
+
+// ASCII lookup tables for O(1) tag boundary & character checks (zero RegExp for ASCII tags).
+const TAG_PRECEDE_LUT = new Uint8Array(128);
+for (const ch of " \t\r\n([{\"'") {
+  TAG_PRECEDE_LUT[ch.charCodeAt(0)] = 1;
+}
+const TAG_ASCII_CHAR_LUT = new Uint8Array(128);
+for (let c = 48; c <= 57; c++) TAG_ASCII_CHAR_LUT[c] = 1; // 0-9
+for (let c = 65; c <= 90; c++) TAG_ASCII_CHAR_LUT[c] = 1; // A-Z
+for (let c = 97; c <= 122; c++) TAG_ASCII_CHAR_LUT[c] = 1; // a-z
+TAG_ASCII_CHAR_LUT[95] = 1; // _
+TAG_ASCII_CHAR_LUT[47] = 1; // /
+TAG_ASCII_CHAR_LUT[45] = 1; // -
+
+function isTagPrecedeCode(code: number): boolean {
+  if (code < 128) return TAG_PRECEDE_LUT[code] === 1;
+  return code === 0xff08 || code === 0x3010; // '（' or '【'
+}
+
+function isTagBodyChar(text: string, idx: number): boolean {
+  const code = text.charCodeAt(idx);
+  if (code < 128) return TAG_ASCII_CHAR_LUT[code] === 1;
+  return TAG_UNICODE_CHAR_RE.test(text.charAt(idx));
+}
+
+function findWikilinkAtColumn(text: string, col: number): string | null {
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    const start = text.indexOf("[[", i);
+    if (start === -1 || start > col + 1) return null;
+    if (start > 0 && text.charCodeAt(start - 1) === 33) {
+      i = start + 2;
+      continue;
+    }
+    const close = text.indexOf("]]", start + 2);
+    if (close === -1) return null;
+    const end = close + 2;
+    if (col >= start - 1 && col <= end + 1) {
+      // Reject stray `]` inside target before `|` or `]]`.
+      const pipe = text.indexOf("|", start + 2);
+      const targetEnd = pipe !== -1 && pipe < close ? pipe : close;
+      const target = text.slice(start + 2, targetEnd).trim();
+      if (target.length > 0 && !target.includes("]")) {
+        return target;
+      }
+    }
+    i = end;
+  }
+  return null;
+}
+
+function findTagAtColumn(text: string, col: number): string | null {
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    const hash = text.indexOf("#", i);
+    if (hash === -1 || hash > col + 1) return null;
+    if (hash > 0 && !isTagPrecedeCode(text.charCodeAt(hash - 1))) {
+      i = hash + 1;
+      continue;
+    }
+    let j = hash + 1;
+    let hasNonDigit = false;
+    while (j < len && isTagBodyChar(text, j)) {
+      const code = text.charCodeAt(j);
+      if (code < 48 || code > 57) {
+        hasNonDigit = true;
+      }
+      j++;
+    }
+    if (j > hash + 1 && hasNonDigit) {
+      if (col >= hash - 1 && col <= j + 1) {
+        return text.slice(hash, j);
+      }
+    }
+    i = j;
+  }
+  return null;
+}
 
 /**
  * Classifies a URL/target string from a Markdown link `[label](target)` as external or internal.
  */
 export function classifyLinkTarget(rawTarget: string): ResolvedLink {
   let cleaned = rawTarget.trim();
-  if (cleaned.startsWith("<") && cleaned.endsWith(">")) {
+  if (
+    cleaned.length >= 2 &&
+    cleaned.charCodeAt(0) === 60 &&
+    cleaned.charCodeAt(cleaned.length - 1) === 62
+  ) {
     cleaned = cleaned.slice(1, -1);
   }
-  if (EXTERNAL_SCHEME_RE.test(cleaned)) {
+  if (cleaned.includes(":") && EXTERNAL_SCHEME_RE.test(cleaned)) {
     return { kind: "external", url: cleaned };
   }
   if (!cleaned.includes("%")) {
@@ -42,18 +124,9 @@ export function resolveLinkInLine(
 ): ResolvedLink | null {
   // 1. Wikilinks: [[target|alias]] (skip embeds starting with ![[)
   if (text.includes("[[")) {
-    WIKI_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = WIKI_RE.exec(text)) !== null) {
-      const start = m.index;
-      if (start > col + 1) break;
-      if (start > 0 && text.charCodeAt(start - 1) === 33) {
-        continue;
-      }
-      const end = start + m[0].length;
-      if (col >= start - 1 && col <= end + 1) {
-        return { kind: "internal", target: m[1].trim() };
-      }
+    const wikiTarget = findWikilinkAtColumn(text, col);
+    if (wikiTarget !== null) {
+      return { kind: "internal", target: wikiTarget };
     }
   }
 
@@ -87,20 +160,9 @@ export function resolveLinkInLine(
 
   // 4. Hashtags (only when user clicked a `.cm-hashtag` token)
   if (allowTag && text.includes("#")) {
-    TAG_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = TAG_RE.exec(text)) !== null) {
-      const tag = m[1];
-      const tagStart = m.index + (m[0].length - tag.length);
-      if (tagStart > col + 1) break;
-      const tagEnd = tagStart + tag.length;
-      // Obsidian tags must contain at least one non-digit character after '#'.
-      if (PURE_DIGITS_TAG_RE.test(tag)) {
-        continue;
-      }
-      if (col >= tagStart - 1 && col <= tagEnd + 1) {
-        return { kind: "tag", tag };
-      }
+    const tag = findTagAtColumn(text, col);
+    if (tag !== null) {
+      return { kind: "tag", tag };
     }
   }
 

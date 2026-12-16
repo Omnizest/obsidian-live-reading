@@ -2,6 +2,16 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.4] - 2026-12-17
+
+### Fixed
+- **Zero layout shift when hiding top editing toolbars**: Switching into reading mode now visually hides top-docked Markdown editing toolbars while preserving their row space, completely eliminating the vertical jump where note content previously shifted upward.
+- **All Editing Toolbar display modes hidden reliably**: Fixed an issue where floating, fixed, cMenu, and cursor-following toolbars remained visible after entering reading mode. All display modes now hide cleanly while reading and reappear immediately when returning to editing mode or switching to an editing tab (without affecting side-by-side editing panes or `Ctrl/Cmd+F` search).
+
+### Improved
+- **Broader editing plugin compatibility**: Automatically recognizes and hides a wide range of third-party Markdown formatting and selection toolbar plugins (including Editing Toolbar, cMenu, Highlightr, Selection Toolbar, Floaty Toolbar, Awesome Format Bar, Make.md formatting bars, and other floating formatting toolbars) and prevents selection-triggered toolbars from popping up while dragging text in reading mode.
+- **Major runtime & scrolling performance boost**: Significantly reduced background work while scrolling long notes, switching tabs, clicking links, and toggling reading mode—making repeated mode switches, long-note browsing, and link lookups noticeably faster and smoother.
+
 ## [1.0.3] - 2026-12-16
 
 ### Added

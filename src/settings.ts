@@ -141,7 +141,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Hide Markdown editing tools")
       .setDesc(
-        "Report reading mode to Markdown editing plugins (such as Editing Toolbar or cMenu) and hide their editing toolbars while in reading mode."
+        "Visually hide Markdown editing toolbars (such as Editing Toolbar or cMenu) while preserving layout space so note content never shifts."
       )
       .addToggle((toggle) =>
         toggle
@@ -149,7 +149,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.hideEditingTools = value;
             await this.plugin.saveSettings();
-            this.plugin.refreshAllViews(true);
+            this.plugin.refreshAllViews();
           })
       );
 

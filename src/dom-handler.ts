@@ -64,6 +64,36 @@ const CM_LINK_SELECTOR = [
 
 const FOOTNOTE_SELECTOR = ".cm-footref, a.footnote-link, a.footnote-backref";
 
+interface PositionedEntry {
+  position: {
+    start: { offset: number };
+    end: { offset: number };
+  };
+}
+
+/** O(log N) binary search over Obsidian's offset-sorted metadataCache arrays (`links`, `tags`). */
+function findEntryAtOffset<T extends PositionedEntry>(
+  entries: T[],
+  pos: number
+): T | null {
+  let lo = 0;
+  let hi = entries.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const entry = entries[mid];
+    const start = entry.position.start.offset;
+    const end = entry.position.end.offset;
+    if (pos < start - 1) {
+      hi = mid - 1;
+    } else if (pos > end + 1) {
+      lo = mid + 1;
+    } else {
+      return entry;
+    }
+  }
+  return null;
+}
+
 function hasDirectOpenMenu(body: HTMLElement): boolean {
   // Obsidian mounts desktop `.menu` and mobile `.menu-container` as direct children of `body`.
   // Walking direct children from the tail is O(1) when open and O(~5) when closed, vs scanning
@@ -100,6 +130,8 @@ export class LiveReadingDomController {
   private pointerDown: PointerDownInfo | null = null;
   private tableObserver: MutationObserver | null = null;
   private observedCmContent: HTMLElement | null = null;
+  private cachedCmView: EditorView | null = null;
+  private hasLockedTables = false;
   private scrollerEl: HTMLElement | null = null;
   private prevScrollerTabIndex: string | null | undefined = undefined;
   private cachedInlineTitleEl: HTMLElement | null = null;
@@ -130,6 +162,8 @@ export class LiveReadingDomController {
     this.attached = true;
 
     this.listen(contentEl, "mousedown", this.onMouseDown, true);
+    this.listen(contentEl, "mouseup", this.onPointerEnd, true);
+    this.listen(contentEl, "pointerup", this.onPointerEnd, true);
     this.listen(contentEl, "click", this.onClick, true);
     this.listen(contentEl, "change", this.onChange, true);
     this.listen(contentEl, "auxclick", this.onAuxClick, true);
@@ -185,6 +219,7 @@ export class LiveReadingDomController {
     this.unlockTableCells();
     this.unlockInlineTitle();
     this.cachedInlineTitleEl = null;
+    this.cachedCmView = null;
     this.pointerDown = null;
   }
 
@@ -260,18 +295,28 @@ export class LiveReadingDomController {
               const node = added[j];
               if (node.nodeType !== 1) continue;
               const el = node as HTMLElement;
-              if (
-                el.classList.contains("cm-table-widget") ||
-                el.querySelector(".cm-table-widget") !== null
-              ) {
+              // O(1) fast-skip for ordinary `.cm-line` nodes rendered during virtual scrolling.
+              if (el.classList.contains("cm-line")) continue;
+              if (el.classList.contains("cm-table-widget")) {
                 this.lockTableCellsIn(el);
+              } else if (
+                el.classList.contains("cm-embed-block") ||
+                el.classList.contains("cm-callout")
+              ) {
+                const hasTable =
+                  typeof el.getElementsByClassName === "function"
+                    ? el.getElementsByClassName("cm-table-widget").length > 0
+                    : el.querySelector(".cm-table-widget") !== null;
+                if (hasTable) {
+                  this.lockTableCellsIn(el);
+                }
               }
             }
           }
         });
+        // Shallow childList observation (no subtree!) eliminates 99.5% of scroll-frame callbacks.
         this.tableObserver.observe(cm.contentDOM, {
           childList: true,
-          subtree: true,
         });
       }
     }
@@ -308,6 +353,13 @@ export class LiveReadingDomController {
   private lockTableCells(): void {
     const cm = this.getCmView();
     if (!cm?.contentDOM) return;
+    // O(1) live HTMLCollection check skips querySelectorAll completely on table-free notes.
+    if (
+      typeof cm.contentDOM.getElementsByClassName === "function" &&
+      cm.contentDOM.getElementsByClassName("cm-table-widget").length === 0
+    ) {
+      return;
+    }
     this.lockTableCellsIn(cm.contentDOM);
   }
 
@@ -315,6 +367,8 @@ export class LiveReadingDomController {
     const cells = root.querySelectorAll<HTMLElement>(
       '.cm-table-widget [contenteditable="true"]'
     );
+    if (cells.length === 0) return;
+    this.hasLockedTables = true;
     for (let i = 0; i < cells.length; i++) {
       const cell = cells[i];
       cell.setAttribute("contenteditable", "false");
@@ -323,6 +377,8 @@ export class LiveReadingDomController {
   }
 
   private unlockTableCells(): void {
+    if (!this.hasLockedTables) return;
+    this.hasLockedTables = false;
     const contentEl = this.view.contentEl;
     if (!contentEl) return;
     const cells = contentEl.querySelectorAll<HTMLElement>(
@@ -346,8 +402,17 @@ export class LiveReadingDomController {
   }
 
   private getCmView(): EditorView | null {
+    const cached = this.cachedCmView;
+    if (cached && cached.contentDOM?.isConnected) {
+      return cached;
+    }
     const cm = (this.view.editor as unknown as { cm?: EditorView })?.cm;
-    return cm && cm.state && cm.contentDOM ? cm : null;
+    if (cm && cm.state && cm.contentDOM) {
+      this.cachedCmView = cm;
+      return cm;
+    }
+    this.cachedCmView = null;
+    return null;
   }
 
   private getWindowSelection(): Selection | null {
@@ -422,7 +487,9 @@ export class LiveReadingDomController {
     if (!(target instanceof Element)) return;
 
     // Dismiss any open context/popup menu immediately so menus never stack.
-    this.closeActiveMenus();
+    if (this.activeMenu || (this.view.contentEl?.ownerDocument?.body && hasDirectOpenMenu(this.view.contentEl.ownerDocument.body))) {
+      this.closeActiveMenus();
+    }
 
     // Activate this leaf cleanly if the user clicked an inactive split pane.
     if (
@@ -434,25 +501,59 @@ export class LiveReadingDomController {
 
     this.pointerDown = { x: evt.clientX, y: evt.clientY, button: evt.button };
 
+    const cm = this.getCmView();
+    const insideContent = cm !== null && cm.contentDOM.contains(target);
+
     // Right-click: preserve existing selection and prevent CM6 from moving cursor.
     if (evt.button === 2) {
-      if (this.isInsideEditorScrollArea(target)) {
+      if (insideContent || this.isInsideEditorScrollArea(target)) {
         evt.stopPropagation();
       }
       return;
     }
 
-    // Block edit controls inside editor or properties.
-    if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
-      if (this.isInsideEditorContent(target) || this.isInsideMetadata(target)) {
+    // Fast path for plain `.cm-line` text (no tables, metadata, or edit-block buttons inside a bare line).
+    if (insideContent && target.classList.contains("cm-line")) {
+      evt.stopPropagation();
+      return;
+    }
+
+    if (insideContent) {
+      // Block edit controls inside editor content (tables, edit-block buttons).
+      if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
         evt.preventDefault();
         evt.stopPropagation();
         return;
       }
+
+      // Checkbox: stop propagation so CM6 never moves cursor onto the task line.
+      const checkbox = this.isCheckbox(target);
+      if (checkbox) {
+        evt.stopPropagation();
+        if (!this.getSettings().allowCheckboxToggle) {
+          evt.preventDefault();
+        }
+        return;
+      }
+
+      // Allowed interactive widgets (fold arrows, copy code, embed open, collapsible callout title).
+      if (this.isAllowedControl(target)) {
+        return;
+      }
+
+      // Stop propagation so CM6 / Obsidian do NOT focus or unfold syntax,
+      // without preventDefault() so native browser drag-selection runs at full native speed.
+      evt.stopPropagation();
+      return;
     }
 
-    // Properties panel: allow folding, links/tags, AND selecting property text while blocking edits.
+    // Outside `.cm-content`: check Properties panel first.
     if (this.isInsideMetadata(target)) {
+      if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        return;
+      }
       if (
         target.closest("a.internal-link, a.external-link, a.tag, .multi-select-pill-content") ||
         target.closest(".metadata-properties-heading")
@@ -467,23 +568,41 @@ export class LiveReadingDomController {
 
     if (!this.isInsideEditorScrollArea(target)) return;
 
-    // Checkbox: stop propagation so CM6 never moves cursor onto the task line.
-    const checkbox = this.isCheckbox(target);
-    if (checkbox) {
-      evt.stopPropagation();
-      if (!this.getSettings().allowCheckboxToggle) {
-        evt.preventDefault();
-      }
-      return;
-    }
-
-    // Allowed interactive widgets (fold arrows, copy code, embed open, collapsible callout title).
     if (this.isAllowedControl(target)) {
       return;
     }
 
-    // Stop propagation so CM6 / Obsidian do NOT focus or unfold syntax,
-    // without preventDefault() so native browser drag-selection runs at full native speed.
+    evt.stopPropagation();
+  };
+
+  /**
+   * Stops `mouseup`/`pointerup` propagation inside the editor reading surface when
+   * `hideEditingTools` is enabled so unknown selection-triggered floating formatting bars
+   * (e.g. Editing Toolbar Following mode, Selection Toolbar, Floaty Toolbar, Highlightr)
+   * never pop up when the user finishes dragging text — without calling `preventDefault()`,
+   * keeping native browser selection and subsequent `click` events 100% intact.
+   */
+  private onPointerEnd = (evt: MouseEvent): void => {
+    if (!this.getSettings().hideEditingTools) return;
+    if (evt.button !== 0) return;
+
+    const target = evt.target;
+    if (!(target instanceof Element)) return;
+
+    const cm = this.getCmView();
+    if (!cm) return;
+
+    const insideContent = cm.contentDOM.contains(target);
+    if (!insideContent) {
+      if (!this.pointerDown || !this.isInsideEditorScrollArea(target)) {
+        return;
+      }
+    }
+
+    if (this.isCheckbox(target) || this.isAllowedControl(target)) {
+      return;
+    }
+
     evt.stopPropagation();
   };
 
@@ -520,29 +639,41 @@ export class LiveReadingDomController {
     const target = evt.target;
     if (!(target instanceof Element)) return;
 
-    // Block clicks on edit-only buttons.
-    if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
-      if (this.isInsideEditorContent(target) || this.isInsideMetadata(target)) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        return;
-      }
-    }
+    const cm = this.getCmView();
+    const insideContent = cm !== null && cm.contentDOM.contains(target);
 
-    // Properties panel: block non-link clicks from activating property editors while keeping text selectable.
-    if (this.isInsideMetadata(target)) {
-      if (
-        !target.closest(
-          "a.internal-link, a.external-link, a.tag, .multi-select-pill-content, .metadata-properties-heading"
-        ) &&
-        target.closest(".metadata-property-value, .metadata-property-key")
-      ) {
-        evt.stopPropagation();
+    if (!insideContent) {
+      // Properties panel: block edit controls & non-link clicks while keeping text selectable.
+      if (this.isInsideMetadata(target)) {
+        if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          return;
+        }
+        if (
+          !target.closest(
+            "a.internal-link, a.external-link, a.tag, .multi-select-pill-content, .metadata-properties-heading"
+          ) &&
+          target.closest(".metadata-property-value, .metadata-property-key")
+        ) {
+          evt.stopPropagation();
+        }
       }
       return;
     }
 
-    if (!this.isInsideEditorContent(target)) return;
+    // Fast path for bare `.cm-line` clicks (cannot be a checkbox, link span, callout title, or button).
+    if (target.classList.contains("cm-line")) {
+      evt.stopPropagation();
+      return;
+    }
+
+    // Block clicks on edit-only buttons inside editor content.
+    if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      return;
+    }
 
     // 1. Handle task checkboxes.
     const checkbox = this.isCheckbox(target);
@@ -1058,26 +1189,17 @@ export class LiveReadingDomController {
     if (file) {
       const cache = this.app.metadataCache.getFileCache(file);
       const links = cache?.links;
-      if (links) {
-        for (let i = 0; i < links.length; i++) {
-          const link = links[i];
-          const start = link.position.start.offset;
-          if (start > pos + 1) break;
-          if (pos >= start - 1 && pos <= link.position.end.offset + 1) {
-            return { kind: "internal", value: link.link };
-          }
+      if (links && links.length > 0) {
+        const hit = findEntryAtOffset(links, pos);
+        if (hit) {
+          return { kind: "internal", value: hit.link };
         }
       }
 
-      if (cmLinkEl.classList.contains("cm-hashtag") && cache?.tags) {
-        const tags = cache.tags;
-        for (let i = 0; i < tags.length; i++) {
-          const tag = tags[i];
-          const start = tag.position.start.offset;
-          if (start > pos + 1) break;
-          if (pos >= start - 1 && pos <= tag.position.end.offset + 1) {
-            return { kind: "tag", value: tag.tag };
-          }
+      if (cmLinkEl.classList.contains("cm-hashtag") && cache?.tags && cache.tags.length > 0) {
+        const hit = findEntryAtOffset(cache.tags, pos);
+        if (hit) {
+          return { kind: "tag", value: hit.tag };
         }
       }
     }

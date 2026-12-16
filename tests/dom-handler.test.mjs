@@ -533,6 +533,8 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
       allowCheckboxToggle: true,
       singleClickLinks: true,
       hideEditControls: true,
+      showLineNumbers: true,
+      hideEditingTools: true,
       lockInlineTitle: true,
       showStatusBadge: true,
       ...options,
@@ -798,6 +800,33 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
     assert.equal(mdRes.propagationStopped, true);
     assert.equal(h.activatedLeaves.length, 1);
     assert.deepEqual(h.activatedLeaves[0].opts, { focus: false });
+
+    h.controller.detach();
+  });
+
+  it("REGRESSION: suppresses mouseup/pointerup propagation inside editor when hideEditingTools is on so unknown selection toolbars never pop up", () => {
+    const h = setupHarness({ hideEditingTools: true });
+
+    let unknownSelectionPluginFired = 0;
+    h.containerEl.addEventListener("mouseup", () => unknownSelectionPluginFired++, false);
+    h.containerEl.addEventListener("pointerup", () => unknownSelectionPluginFired++, false);
+
+    // Dragging text inside .cm-content: mouseup & pointerup stop propagation WITHOUT preventDefault
+    h.textSpan.dispatch("mousedown", { button: 0, clientX: 5, clientY: 5 });
+    const muRes = h.textSpan.dispatch("mouseup", { button: 0, clientX: 50, clientY: 5 });
+    const puRes = h.textSpan.dispatch("pointerup", { button: 0, clientX: 50, clientY: 5 });
+
+    assert.equal(muRes.propagationStopped, true);
+    assert.equal(muRes.defaultPrevented, false);
+    assert.equal(puRes.propagationStopped, true);
+    assert.equal(puRes.defaultPrevented, false);
+    assert.equal(unknownSelectionPluginFired, 0);
+
+    // When hideEditingTools is turned off, mouseup/pointerup propagate normally
+    h.settings.hideEditingTools = false;
+    const muAllowed = h.textSpan.dispatch("mouseup", { button: 0, clientX: 50, clientY: 5 });
+    assert.equal(muAllowed.propagationStopped, false);
+    assert.equal(unknownSelectionPluginFired, 1);
 
     h.controller.detach();
   });
