@@ -32,13 +32,6 @@ const BLOCKED_CONTROL_SELECTOR = [
   ".table-add-col-btn",
   ".table-row-drag-handle",
   ".table-col-drag-handle",
-  ".metadata-add-button",
-  ".metadata-property-key-input",
-  ".metadata-input",
-  ".metadata-input-longtext",
-  ".metadata-input-number",
-  ".multi-select-input",
-  ".multi-select-pill-remove-button",
 ].join(", ");
 
 const ALLOWED_CONTROL_SELECTOR = [
@@ -547,22 +540,9 @@ export class LiveReadingDomController {
       return;
     }
 
-    // Outside `.cm-content`: check Properties panel first.
+    // Outside `.cm-content`: Properties panel stays 100% interactive just like Obsidian's
+    // native Reading View (including "+ Add property", editing properties, links, tags, and folding).
     if (this.isInsideMetadata(target)) {
-      if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        return;
-      }
-      if (
-        target.closest("a.internal-link, a.external-link, a.tag, .multi-select-pill-content") ||
-        target.closest(".metadata-properties-heading")
-      ) {
-        return;
-      }
-      if (target.closest(".metadata-property-value, .metadata-property-key")) {
-        evt.stopPropagation();
-      }
       return;
     }
 
@@ -643,22 +623,6 @@ export class LiveReadingDomController {
     const insideContent = cm !== null && cm.contentDOM.contains(target);
 
     if (!insideContent) {
-      // Properties panel: block edit controls & non-link clicks while keeping text selectable.
-      if (this.isInsideMetadata(target)) {
-        if (target.closest(BLOCKED_CONTROL_SELECTOR)) {
-          evt.preventDefault();
-          evt.stopPropagation();
-          return;
-        }
-        if (
-          !target.closest(
-            "a.internal-link, a.external-link, a.tag, .multi-select-pill-content, .metadata-properties-heading"
-          ) &&
-          target.closest(".metadata-property-value, .metadata-property-key")
-        ) {
-          evt.stopPropagation();
-        }
-      }
       return;
     }
 
@@ -880,13 +844,6 @@ export class LiveReadingDomController {
     if (!(target instanceof HTMLElement)) return;
 
     if (this.isInsideMetadata(target)) {
-      if (
-        target.isContentEditable ||
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA"
-      ) {
-        target.blur();
-      }
       return;
     }
 
@@ -906,10 +863,7 @@ export class LiveReadingDomController {
 
   private onBlockMutation = (evt: Event): void => {
     const target = evt.target;
-    if (
-      !this.isInsideEditorContent(target) &&
-      !this.isInsideMetadata(target)
-    ) {
+    if (!this.isInsideEditorContent(target)) {
       return;
     }
     evt.preventDefault();
@@ -923,7 +877,7 @@ export class LiveReadingDomController {
     if (
       target.tagName === "INPUT" ||
       target.tagName === "TEXTAREA" ||
-      target.closest(".document-search-container")
+      target.closest(".document-search-container, .metadata-container")
     ) {
       return;
     }

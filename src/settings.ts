@@ -111,7 +111,7 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Hide edit-only controls")
       .setDesc(
-        "Hide block edit buttons (</>), table row/column add and drag handles, and the '+ Add property' button while in reading mode."
+        "Hide block edit buttons (</>) and table row/column add and drag handles while in reading mode."
       )
       .addToggle((toggle) =>
         toggle

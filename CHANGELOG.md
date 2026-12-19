@@ -2,6 +2,12 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.5] - 2026-12-19
+
+### Fixed
+- **Zero layout shift on note Properties**: Stopped hiding the **"+ Add property"** button at the bottom of the Properties panel when switching to reading mode, eliminating the vertical jump where note content shifted upward.
+- **Native Properties interaction**: Note Properties (including adding or editing properties, clicking links/tags, and folding) now behave consistently with Obsidian's native reading view while keeping the note body strictly read-only.
+
 ## [1.0.4] - 2026-12-17
 
 ### Fixed

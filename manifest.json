@@ -1,7 +1,7 @@
 {
   "id": "live-reading",
   "name": "Live Reading",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "minAppVersion": "1.5.0",
   "description": "Render reading view using Live Preview for identical Markdown styling, zero layout shift, and read-only browsing without revealing syntax.",
   "author": "Omnizest",

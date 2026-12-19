@@ -91,16 +91,14 @@
   box-shadow: none !important;
 }
 
-/* 3. Hide edit-only affordances (hover edit buttons, table handles, property editors) */
+/* 3. Hide edit-only affordances (hover edit buttons and table handles — zero layout height) */
 .is-live-reading.live-reading-hide-controls .edit-block-button,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-btn,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-btn,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-add-row-btn,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-add-col-btn,
 .is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-drag-handle,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-drag-handle,
-.is-live-reading.live-reading-hide-controls .metadata-add-button,
-.is-live-reading.live-reading-hide-controls .multi-select-pill-remove-button {
+.is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-drag-handle {
   display: none !important;
 }
 

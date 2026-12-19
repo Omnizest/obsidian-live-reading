@@ -81,7 +81,7 @@ npm run build
 - **Reading mode scope**（默认仅当前标签页）：可选仅当前标签页或所有 Markdown 标签页同步切换。
 - **Allow toggling task checkboxes**（默认开启）：允许在阅读模式下勾选任务复选框。
 - **Single-click to open links**（默认开启）：左键单击打开链接和标签。
-- **Hide edit-only controls**（默认开启）：隐藏代码块/Callout 右上角 `</>` 编辑按钮、表格增删/拖拽手柄及 `+ 添加属性` 按钮。
+- **Hide edit-only controls**（默认开启）：隐藏代码块/Callout 右上角 `</>` 编辑按钮及表格增删/拖拽手柄。
 - **Show line numbers**（默认开启）：在阅读模式下保持显示编辑器行号（需 Obsidian 已开启行号）；关闭后像原生阅读视图一样隐藏行号，同时保留折叠箭头。
 - **Hide Markdown editing tools**（默认开启）：在阅读模式下纯视觉隐藏 Editing Toolbar（全部位置模式）、cMenu 及各类 Markdown 编辑/划词工具栏，并保留顶部工具栏原有占位高度，彻底避免正文上下抖动。
 - **Lock inline title**（默认开启）：阅读模式下锁定顶部行内文件名标题防误改。

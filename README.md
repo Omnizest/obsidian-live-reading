@@ -81,7 +81,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 - **Reading mode scope** *(default: Current tab only)* — Choose between per-tab or all open Markdown tabs.
 - **Allow toggling task checkboxes** *(default: ON)* — Allow checking or unchecking tasks while in reading mode.
 - **Single-click to open links** *(default: ON)* — Open links and tags on a single left-click.
-- **Hide edit-only controls** *(default: ON)* — Hide `</>` block edit buttons, table row/column add and drag handles, and `+ Add property`.
+- **Hide edit-only controls** *(default: ON)* — Hide `</>` block edit buttons and table row/column add and drag handles.
 - **Show line numbers** *(default: ON)* — Keep editor line numbers visible while reading (when enabled in Obsidian). Turn off to hide line numbers while keeping fold arrows intact.
 - **Hide Markdown editing tools** *(default: ON)* — Visually hide Markdown editing and selection toolbars (such as Editing Toolbar in any position mode, cMenu, or floating formatting bars) while preserving layout space so note content never shifts.
 - **Lock inline title** *(default: ON)* — Make the inline note title non-editable while reading.

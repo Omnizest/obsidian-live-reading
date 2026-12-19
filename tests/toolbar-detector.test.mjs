@@ -222,5 +222,10 @@ describe("Editing Toolbar Detector & Zero-Shift CSS Rules", () => {
     assert.match(cssWithoutComments, /:not\(\.workspace-leaf \*\)/);
     assert.match(cssWithoutComments, /visibility:\s*hidden\s*!important;/);
     assert.match(cssWithoutComments, /pointer-events:\s*none\s*!important;/);
+    assert.equal(
+      /\.metadata-add-button/.test(cssWithoutComments),
+      false,
+      "styles.css must never hide .metadata-add-button (causes vertical layout shift)"
+    );
   });
 });

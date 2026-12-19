@@ -677,18 +677,32 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
     h.controller.detach();
   });
 
-  it("REGRESSION: keeps Properties text drag-selectable and locks/restores table cell contenteditable", () => {
+  it("REGRESSION: keeps Properties (including + Add property) fully native like Reading View and locks/restores table cells", () => {
     const h = setupHarness();
 
-    // Properties panel value
+    // Properties panel value & "+ Add property" button stay 100% interactive (zero layout shift & native parity)
     const meta = new FakeHTMLElement("div", ["metadata-container"], h.doc);
     const propVal = new FakeHTMLElement("div", ["metadata-property-value"], h.doc);
+    const addBtn = new FakeHTMLElement("button", ["metadata-add-button"], h.doc);
+    const keyInput = new FakeHTMLElement("input", ["metadata-property-key-input"], h.doc);
     meta.appendChild(propVal);
+    meta.appendChild(addBtn);
+    meta.appendChild(keyInput);
     h.contentEl.appendChild(meta);
 
     const mdRes = propVal.dispatch("mousedown", { clientX: 5, clientY: 5 });
-    assert.equal(mdRes.defaultPrevented, false, "Property value mousedown must NOT preventDefault so text can be drag-selected");
-    assert.equal(mdRes.propagationStopped, true);
+    assert.equal(mdRes.defaultPrevented, false);
+    assert.equal(mdRes.propagationStopped, false);
+
+    const addBtnDown = addBtn.dispatch("mousedown", { clientX: 5, clientY: 5 });
+    const addBtnClick = addBtn.dispatch("click", { clientX: 5, clientY: 5 });
+    assert.equal(addBtnDown.defaultPrevented, false, "+ Add property mousedown must not be blocked");
+    assert.equal(addBtnDown.propagationStopped, false);
+    assert.equal(addBtnClick.defaultPrevented, false, "+ Add property click must not be blocked");
+    assert.equal(addBtnClick.propagationStopped, false);
+
+    const beforeInputRes = keyInput.dispatch("beforeinput");
+    assert.equal(beforeInputRes.defaultPrevented, false, "Typing a new property inside Properties must be allowed");
 
     // Table widget nested cell sub-editor
     const tableWidget = new FakeHTMLElement("div", ["cm-table-widget"], h.doc);
