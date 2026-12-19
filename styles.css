@@ -1,76 +1,44 @@
-/* ==========================================================================
-   Live Reading — Zero-Shift Reading Mode powered by Live Preview
-   Never changes typography, margins, padding, or layout of Live Preview;
-   only strips edit-mode artifacts so Reading Mode looks 100% identical.
-   ========================================================================== */
+/* Live Reading — Zero-Shift Reading Mode powered by Live Preview */
 
-/* 1. Hide caret, drop cursor, CM6 selection layer, and active-line highlight */
-.is-live-reading .cm-cursorLayer,
-.is-live-reading .cm-dropCursor,
-.is-live-reading .cm-selectionLayer {
+/* 1. Hide edit caret, CM6 selection layer, and active-line highlight */
+.is-live-reading :is(.cm-cursorLayer, .cm-dropCursor, .cm-selectionLayer) {
   display: none !important;
 }
 
-.is-live-reading .cm-content,
-.is-live-reading .cm-content *,
-.is-live-reading .inline-title[data-live-reading-locked="true"] {
+.is-live-reading :is(.cm-content, .cm-content *, .inline-title[data-live-reading-locked="true"]) {
   caret-color: transparent !important;
 }
 
-.is-live-reading .cm-line.cm-active,
-.is-live-reading .cm-activeLine,
-.is-live-reading .cm-activeLineGutter {
+.is-live-reading :is(.cm-line.cm-active, .cm-activeLine, .cm-activeLineGutter) {
   background-color: transparent !important;
 }
 
-.is-live-reading .cm-scroller {
-  position: relative;
-}
+.is-live-reading .cm-scroller { position: relative; }
+.is-live-reading .cm-scroller:is(:focus, :focus-visible) { outline: none !important; }
 
-.is-live-reading .cm-scroller:focus,
-.is-live-reading .cm-scroller:focus-visible {
-  outline: none !important;
-}
-
-/* 2. Preserve smooth & visible native browser text selection (overrides CM6 drawSelection) */
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-scroller,
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content,
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content *,
-.workspace-leaf-content.is-live-reading .cm-line,
-.workspace-leaf-content.is-live-reading .cm-callout,
-.workspace-leaf-content.is-live-reading .cm-table-widget,
-.workspace-leaf-content.is-live-reading .cm-embed-block,
-.workspace-leaf-content.is-live-reading .inline-title[data-live-reading-locked="true"],
-.workspace-leaf-content.is-live-reading .metadata-property-value,
-.workspace-leaf-content.is-live-reading .metadata-property-key {
+/* 2. Native browser text selection & visible ::selection (beats CM6 drawSelection 0,2,1 with 0,5,1) */
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm :is(
+  .cm-scroller, .cm-content, .cm-content *, .cm-line, .cm-callout, .cm-table-widget, .cm-embed-block
+),
+.workspace-leaf-content.is-live-reading :is(
+  .inline-title[data-live-reading-locked="true"], .metadata-property-value, .metadata-property-key
+) {
   user-select: text !important;
   -webkit-user-select: text !important;
 }
 
-.is-live-reading .cm-content {
-  cursor: default;
-}
-
-.is-live-reading .cm-line {
+.is-live-reading .cm-content { cursor: default; }
+.is-live-reading :is(.cm-line, .inline-title[data-live-reading-locked="true"], .cm-table-widget td, .cm-table-widget th, .cm-table-widget .table-cell-wrapper) {
   cursor: text;
 }
 
-.is-live-reading .inline-title[data-live-reading-locked="true"] {
-  cursor: text;
-}
-
-/* Keep non-text UI buttons out of drag selections */
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .copy-code-button,
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-fold-indicator,
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .collapse-indicator,
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .callout-fold,
-.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .markdown-embed-link {
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm :is(
+  .copy-code-button, .cm-fold-indicator, .collapse-indicator, .callout-fold, .markdown-embed-link
+) {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
 
-/* Restore visible native ::selection with high specificity (0,5,1) so it ALWAYS beats
-   CM6 drawSelection()'s dynamically injected `.ͼ1 .cm-line ::selection { transparent !important }` (0,2,1). */
 .workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content::selection,
 .workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-content ::selection,
 .workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-line::selection,
@@ -82,208 +50,102 @@
   background-color: var(--text-selection) !important;
 }
 
-/* Prevent nested table cell sub-editors from showing focus rings or edit carets */
-.is-live-reading .cm-table-widget .table-cell-wrapper,
-.is-live-reading .cm-table-widget .cm-editor,
-.is-live-reading .cm-table-widget .cm-content {
+/* Table sub-editors + rectangular multi-column selection with single unbroken overlay border */
+.is-live-reading .cm-table-widget :is(.table-cell-wrapper, .cm-editor, .cm-content) {
   caret-color: transparent !important;
   outline: none !important;
   box-shadow: none !important;
 }
 
-/* 3. Hide edit-only affordances (hover edit buttons and table handles — zero layout height) */
-.is-live-reading.live-reading-hide-controls .edit-block-button,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-btn,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-btn,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-add-row-btn,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-add-col-btn,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-row-drag-handle,
-.is-live-reading.live-reading-hide-controls .cm-table-widget .table-col-drag-handle {
+.is-live-reading .cm-table-widget,
+.is-live-reading .cm-table-widget .table-wrapper { position: relative; }
+
+.is-live-reading .cm-table-widget :is(td, th).live-reading-cell-selected {
+  background-color: var(--text-selection) !important;
+}
+
+.is-live-reading .cm-table-widget .live-reading-table-selection-overlay {
+  position: absolute;
+  top: var(--lr-rect-top, 0px);
+  left: var(--lr-rect-left, 0px);
+  width: var(--lr-rect-width, 0px);
+  height: var(--lr-rect-height, 0px);
+  border: 2px solid var(--interactive-accent);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 3;
+  box-sizing: border-box;
+}
+
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-table-widget table.live-reading-table-dragging,
+.workspace-leaf-content.is-live-reading .cm-editor.live-reading-cm .cm-table-widget table.live-reading-table-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* 3. Edit-only controls (zero layout height), optional line numbers, zero-shift toolbar hiding */
+.is-live-reading.live-reading-hide-controls :is(
+  .edit-block-button, .cm-table-widget .table-row-btn, .cm-table-widget .table-col-btn,
+  .cm-table-widget .table-add-row-btn, .cm-table-widget .table-add-col-btn,
+  .cm-table-widget .table-row-drag-handle, .cm-table-widget .table-col-drag-handle
+) {
   display: none !important;
 }
 
-/* 3b. Optional: hide editor line numbers when "Show line numbers" is turned off
-   (keeps .cm-foldGutter fold arrows completely intact) */
 .is-live-reading.live-reading-hide-line-numbers .cm-gutters .cm-lineNumbers {
   display: none !important;
 }
 
-/* 3c. Visually hide Markdown editing toolbars (Editing Toolbar in top/fixed/cMenu/following modes,
-   cMenu, Highlightr, Selection/Floaty/Format toolbars, Make.md editor bars, CM6 tooltips/panels,
-   and dynamically detected unknown plugins) WITHOUT collapsing layout boxes so top-docked bars
-   keep their row height and note content has zero vertical shift.
-   Uses 100% O(1) ID/class hash-indexed selectors (zero universal `[class*="..."]` rules). */
-body .workspace-leaf.live-reading-leaf-hide-editing-tools
-  :is(
-    #editingToolbarModalBar,
-    #editingToolbarPopoverBar,
-    #editingToolbarSecond,
-    #cMenuToolbarModalBar,
-    #cMenuToolbarPopoverBar,
-    #cMenuModalBar,
-    #cMenuPopoverBar,
-    .editingToolbarModalBar,
-    .editingToolbarPopoverBar,
-    .editingToolbarSecond,
-    .editing-toolbar,
-    .cMenuToolbarModalBar,
-    .cMenuToolbarPopoverBar,
-    .cMenuModalBar,
-    .cMenu-container,
-    .cmenu-bar,
-    .cmenu-toolbar,
-    .selection-toolbar,
-    .selection-format-toolbar,
-    .floaty-toolbar,
-    .selection-mark-menu,
-    .awesome-format-bar,
-    .hover-bar,
-    .hover-toolbar,
-    .editor-toolbar,
-    .markdown-toolbar,
-    .formatting-toolbar,
-    .format-toolbar,
-    .floating-toolbar,
-    .highlightr-container,
-    .highlightr-menu,
-    .highlightr-popover,
-    .mk-editor-toolbar,
-    .mk-flow-menu,
-    .mk-slash-menu,
-    .mk-styler-bar,
-    .slash-commander-container,
-    .mobile-toolbar,
-    .live-reading-detected-toolbar,
-    .cm-tooltip:not(.cm-tooltip-hover),
-    .cm-panels > .cm-panel:not(.cm-search):not(.document-search-container)
-  ),
-body .workspace-leaf-content.is-live-reading.live-reading-hide-editing-tools
-  :is(
-    #editingToolbarModalBar,
-    #editingToolbarPopoverBar,
-    #editingToolbarSecond,
-    #cMenuToolbarModalBar,
-    #cMenuToolbarPopoverBar,
-    #cMenuModalBar,
-    #cMenuPopoverBar,
-    .editingToolbarModalBar,
-    .editingToolbarPopoverBar,
-    .editingToolbarSecond,
-    .editing-toolbar,
-    .cMenuToolbarModalBar,
-    .cMenuToolbarPopoverBar,
-    .cMenuModalBar,
-    .cMenu-container,
-    .cmenu-bar,
-    .cmenu-toolbar,
-    .selection-toolbar,
-    .selection-format-toolbar,
-    .floaty-toolbar,
-    .selection-mark-menu,
-    .awesome-format-bar,
-    .hover-bar,
-    .hover-toolbar,
-    .editor-toolbar,
-    .markdown-toolbar,
-    .formatting-toolbar,
-    .format-toolbar,
-    .floating-toolbar,
-    .highlightr-container,
-    .highlightr-menu,
-    .highlightr-popover,
-    .mk-editor-toolbar,
-    .mk-flow-menu,
-    .mk-slash-menu,
-    .mk-styler-bar,
-    .slash-commander-container,
-    .mobile-toolbar,
-    .live-reading-detected-toolbar,
-    .cm-tooltip:not(.cm-tooltip-hover),
-    .cm-panels > .cm-panel:not(.cm-search):not(.document-search-container)
-  ),
-body.live-reading-active-hide-editing-tools
-  :is(
-    #editingToolbarModalBar,
-    #editingToolbarPopoverBar,
-    #editingToolbarSecond,
-    #cMenuToolbarModalBar,
-    #cMenuToolbarPopoverBar,
-    #cMenuModalBar,
-    #cMenuPopoverBar,
-    .editingToolbarModalBar,
-    .editingToolbarPopoverBar,
-    .editingToolbarSecond,
-    .editing-toolbar,
-    .cMenuToolbarModalBar,
-    .cMenuToolbarPopoverBar,
-    .cMenuModalBar,
-    .cMenu-container,
-    .cmenu-bar,
-    .cmenu-toolbar,
-    .selection-toolbar,
-    .selection-format-toolbar,
-    .floaty-toolbar,
-    .selection-mark-menu,
-    .awesome-format-bar,
-    .hover-bar,
-    .hover-toolbar,
-    .editor-toolbar,
-    .markdown-toolbar,
-    .formatting-toolbar,
-    .format-toolbar,
-    .floating-toolbar,
-    .highlightr-container,
-    .highlightr-menu,
-    .highlightr-popover,
-    .mk-editor-toolbar,
-    .mk-flow-menu,
-    .mk-slash-menu,
-    .mk-styler-bar,
-    .slash-commander-container,
-    .mobile-toolbar,
-    .live-reading-detected-toolbar
-  ):not(.workspace-leaf *):not(.modal-container *):not(.status-bar *):not(.workspace-ribbon *):not(.workspace-sidedock *):not(.menu *) {
+/* Pure O(1) ID/class hash-indexed selectors (zero slow universal attribute selectors) */
+body :is(.workspace-leaf.live-reading-leaf-hide-editing-tools, .workspace-leaf-content.is-live-reading.live-reading-hide-editing-tools) :is(
+  #editingToolbarModalBar, #editingToolbarPopoverBar, #editingToolbarSecond,
+  #cMenuToolbarModalBar, #cMenuToolbarPopoverBar, #cMenuModalBar, #cMenuPopoverBar,
+  .editingToolbarModalBar, .editingToolbarPopoverBar, .editingToolbarSecond, .editing-toolbar,
+  .cMenuToolbarModalBar, .cMenuToolbarPopoverBar, .cMenuModalBar, .cMenu-container, .cmenu-bar, .cmenu-toolbar,
+  .selection-toolbar, .selection-format-toolbar, .floaty-toolbar, .selection-mark-menu,
+  .awesome-format-bar, .hover-bar, .hover-toolbar, .editor-toolbar, .markdown-toolbar,
+  .formatting-toolbar, .format-toolbar, .floating-toolbar, .highlightr-container, .highlightr-menu, .highlightr-popover,
+  .mk-editor-toolbar, .mk-flow-menu, .mk-slash-menu, .mk-styler-bar, .slash-commander-container, .mobile-toolbar,
+  .live-reading-detected-toolbar, .cm-tooltip:not(.cm-tooltip-hover),
+  .cm-panels > .cm-panel:not(.cm-search):not(.document-search-container)
+),
+body.live-reading-active-hide-editing-tools :is(
+  #editingToolbarModalBar, #editingToolbarPopoverBar, #editingToolbarSecond,
+  #cMenuToolbarModalBar, #cMenuToolbarPopoverBar, #cMenuModalBar, #cMenuPopoverBar,
+  .editingToolbarModalBar, .editingToolbarPopoverBar, .editingToolbarSecond, .editing-toolbar,
+  .cMenuToolbarModalBar, .cMenuToolbarPopoverBar, .cMenuModalBar, .cMenu-container, .cmenu-bar, .cmenu-toolbar,
+  .selection-toolbar, .selection-format-toolbar, .floaty-toolbar, .selection-mark-menu,
+  .awesome-format-bar, .hover-bar, .hover-toolbar, .editor-toolbar, .markdown-toolbar,
+  .formatting-toolbar, .format-toolbar, .floating-toolbar, .highlightr-container, .highlightr-menu, .highlightr-popover,
+  .mk-editor-toolbar, .mk-flow-menu, .mk-slash-menu, .mk-styler-bar, .slash-commander-container, .mobile-toolbar,
+  .live-reading-detected-toolbar
+):not(.workspace-leaf *):not(.modal-container *):not(.status-bar *):not(.workspace-ribbon *):not(.workspace-sidedock *):not(.menu *) {
   visibility: hidden !important;
   opacity: 0 !important;
   pointer-events: none !important;
 }
 
-/* 5. Single-click links cursor affordance */
-.is-live-reading.live-reading-single-click-links .cm-hmd-internal-link,
-.is-live-reading.live-reading-single-click-links .cm-link,
-.is-live-reading.live-reading-single-click-links .cm-url,
-.is-live-reading.live-reading-single-click-links .cm-hashtag,
-.is-live-reading.live-reading-single-click-links a.internal-link,
-.is-live-reading.live-reading-single-click-links a.external-link,
-.is-live-reading.live-reading-single-click-links a.tag,
-.is-live-reading.live-reading-single-click-links .cm-footref,
-.is-live-reading.live-reading-single-click-links a.footnote-link,
-.is-live-reading.live-reading-single-click-links a.footnote-backref {
+/* 4. Interactive cursors & single-line fallback */
+.is-live-reading.live-reading-single-click-links :is(
+  .cm-hmd-internal-link, .cm-link, .cm-url, .cm-hashtag,
+  a.internal-link, a.external-link, a.tag, .cm-footref, a.footnote-link, a.footnote-backref
+) {
   cursor: pointer !important;
 }
 
-/* 6. Task checkboxes cursor affordance */
-.is-live-reading.live-reading-allow-checkbox input.task-list-item-checkbox {
-  cursor: pointer;
-}
+.is-live-reading.live-reading-allow-checkbox input.task-list-item-checkbox { cursor: pointer; }
+.is-live-reading:not(.live-reading-allow-checkbox) input.task-list-item-checkbox { cursor: default; }
 
-.is-live-reading:not(.live-reading-allow-checkbox) input.task-list-item-checkbox {
-  cursor: default;
-}
-
-/* 7. Rare fallback when a document has zero blank/plain lines at all (e.g., 1-line `# Heading`) */
-.is-live-reading.live-reading-no-safe-line .cm-formatting-header,
-.is-live-reading.live-reading-no-safe-line .cm-formatting-strong,
-.is-live-reading.live-reading-no-safe-line .cm-formatting-em,
-.is-live-reading.live-reading-no-safe-line .cm-formatting-strikethrough,
-.is-live-reading.live-reading-no-safe-line .cm-formatting-highlight,
-.is-live-reading.live-reading-no-safe-line .cm-formatting-code {
+.is-live-reading.live-reading-no-safe-line :is(
+  .cm-formatting-header, .cm-formatting-strong, .cm-formatting-em,
+  .cm-formatting-strikethrough, .cm-formatting-highlight, .cm-formatting-code
+) {
   font-size: 0 !important;
   opacity: 0 !important;
   pointer-events: none !important;
 }
 
-/* 8. Status bar indicator */
+/* 5. Status bar indicator */
 .live-reading-status-bar {
   display: inline-flex;
   align-items: center;
@@ -292,21 +154,7 @@ body.live-reading-active-hide-editing-tools
   color: var(--text-accent);
   font-weight: 500;
 }
-
-.live-reading-status-bar.is-hidden {
-  display: none;
-}
-
-.live-reading-status-bar:hover {
-  color: var(--text-accent-hover);
-}
-
-.live-reading-status-icon {
-  display: inline-flex;
-  align-items: center;
-}
-
-.live-reading-status-icon svg {
-  width: 13px;
-  height: 13px;
-}
+.live-reading-status-bar.is-hidden { display: none; }
+.live-reading-status-bar:hover { color: var(--text-accent-hover); }
+.live-reading-status-icon { display: inline-flex; align-items: center; }
+.live-reading-status-icon svg { width: 13px; height: 13px; }

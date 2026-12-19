@@ -373,10 +373,39 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
   function setupHarness(options = {}) {
     const selection = createFakeSelection();
     const docListeners = new Map();
+    const winListeners = new Map();
     const win = {
       getSelection: () => selection,
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, fn, capture = false) {
+        const key = `${type}:${Boolean(capture)}`;
+        if (!winListeners.has(key)) winListeners.set(key, []);
+        winListeners.get(key).push(fn);
+      },
+      removeEventListener(type, fn, capture = false) {
+        const key = `${type}:${Boolean(capture)}`;
+        const arr = winListeners.get(key);
+        if (!arr) return;
+        const idx = arr.indexOf(fn);
+        if (idx !== -1) arr.splice(idx, 1);
+      },
+      dispatchWinEvent(type, init = {}) {
+        const evt = {
+          type,
+          defaultPrevented: false,
+          preventDefault() {
+            this.defaultPrevented = true;
+          },
+          stopPropagation() {},
+          ...init,
+        };
+        for (const fn of [...(winListeners.get(`${type}:true`) ?? [])]) {
+          fn(evt);
+        }
+        for (const fn of [...(winListeners.get(`${type}:false`) ?? [])]) {
+          fn(evt);
+        }
+        return evt;
+      },
       requestAnimationFrame: (fn) => {
         fn();
         return 1;
@@ -440,6 +469,29 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
         }
         return { immediateStopped };
       },
+      dispatchDocEvent(type, init = {}) {
+        let defaultPrevented = false;
+        let propagationStopped = false;
+        const evt = {
+          type,
+          preventDefault() {
+            defaultPrevented = true;
+          },
+          stopPropagation() {
+            propagationStopped = true;
+          },
+          ...init,
+        };
+        for (const fn of [...(docListeners.get(`${type}:true`) ?? [])]) {
+          fn(evt);
+        }
+        if (!propagationStopped) {
+          for (const fn of [...(docListeners.get(`${type}:false`) ?? [])]) {
+            fn(evt);
+          }
+        }
+        return { defaultPrevented, propagationStopped };
+      },
     };
     doc.body = new FakeHTMLElement("body", [], doc);
     globalThis.window = win;
@@ -473,6 +525,7 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
       doc: "# Title\n\nHello world with [[TargetNote]]\n",
       extensions: cmExt.createLiveReadingExtension(),
     });
+    let cmFocusCalls = 0;
     const cmView = {
       get state() {
         return cmState;
@@ -481,7 +534,11 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
       scrollDOM: scroller,
       contentDOM: cmContent,
       viewport: { from: 0, to: cmState.doc.length },
+      posAtDOM: (_node, offset) => 9 + (offset ?? 0),
       posAtCoords: () => 28,
+      focus() {
+        cmFocusCalls++;
+      },
       dispatch(spec) {
         const tr = cmState.update(spec);
         cmState = tr.state;
@@ -541,11 +598,15 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
     };
 
     let editRequested = 0;
+    let lastEditSelection = undefined;
     const controller = new LiveReadingDomController(
       app,
       view,
       () => settings,
-      () => editRequested++
+      (sel) => {
+        editRequested++;
+        lastEditSelection = sel;
+      }
     );
     controller.attach();
 
@@ -568,6 +629,8 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
       globalSearches,
       activatedLeaves,
       getEditRequested: () => editRequested,
+      getLastEditSelection: () => lastEditSelection,
+      getCmFocusCalls: () => cmFocusCalls,
     };
   }
 
@@ -757,9 +820,19 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
     lastMenuItems.find((x) => x.title === "Search in vault").onClickFn();
     assert.deepEqual(h.globalSearches, ["Hello"]);
 
-    // Clicking "Edit this note" invokes edit callback
-    lastMenuItems.find((x) => x.title === "Edit this note").onClickFn();
+    // Clicking "Edit this note" captures exact selected CM6 range and focuses editor on exit
+    const editItem = lastMenuItems.find((x) => x.title === "Edit this note");
+    // Even if browser clears selection when clicking the menu item, captured range is preserved!
+    h.selection.removeAllRanges();
+    editItem.onClickFn();
     assert.equal(h.getEditRequested(), 1);
+    assert.deepEqual(h.getLastEditSelection(), { anchor: 9, head: 14 });
+
+    cmExt.setEditorLiveReading(h.cmView, false, h.getLastEditSelection(), true);
+    assert.equal(h.cmView.state.selection.main.anchor, 9);
+    assert.equal(h.cmView.state.selection.main.head, 14);
+    assert.ok(h.getCmFocusCalls() >= 1, "Exiting via Edit this note must focus CM6 editor");
+    cmExt.setEditorLiveReading(h.cmView, true);
 
     // 2. Internal link context menu delegates to workspace.handleLinkContextMenu
     h.selection.removeAllRanges();
@@ -818,29 +891,162 @@ describe("LiveReadingDomController — Full Reading View Parity", () => {
     h.controller.detach();
   });
 
-  it("REGRESSION: suppresses mouseup/pointerup propagation inside editor when hideEditingTools is on so unknown selection toolbars never pop up", () => {
+  it("REGRESSION: suppresses mouseup propagation inside prose when hideEditingTools is on, while never blocking pointerup", () => {
     const h = setupHarness({ hideEditingTools: true });
 
-    let unknownSelectionPluginFired = 0;
-    h.containerEl.addEventListener("mouseup", () => unknownSelectionPluginFired++, false);
-    h.containerEl.addEventListener("pointerup", () => unknownSelectionPluginFired++, false);
+    let unknownSelectionPluginMouseUp = 0;
+    let pointerUpReachedWindow = 0;
+    h.containerEl.addEventListener("mouseup", () => unknownSelectionPluginMouseUp++, false);
+    h.containerEl.addEventListener("pointerup", () => pointerUpReachedWindow++, false);
 
-    // Dragging text inside .cm-content: mouseup & pointerup stop propagation WITHOUT preventDefault
+    // Dragging text inside .cm-content: mouseup stops propagation WITHOUT preventDefault;
+    // pointerup must ALWAYS propagate so Obsidian's pointer-drag systems never get stuck.
+    h.textSpan.dispatch("pointerdown", { button: 0, clientX: 5, clientY: 5 });
     h.textSpan.dispatch("mousedown", { button: 0, clientX: 5, clientY: 5 });
-    const muRes = h.textSpan.dispatch("mouseup", { button: 0, clientX: 50, clientY: 5 });
     const puRes = h.textSpan.dispatch("pointerup", { button: 0, clientX: 50, clientY: 5 });
+    const muRes = h.textSpan.dispatch("mouseup", { button: 0, clientX: 50, clientY: 5 });
 
+    assert.equal(puRes.propagationStopped, false, "pointerup must never be blocked");
+    assert.equal(pointerUpReachedWindow, 1);
     assert.equal(muRes.propagationStopped, true);
     assert.equal(muRes.defaultPrevented, false);
-    assert.equal(puRes.propagationStopped, true);
-    assert.equal(puRes.defaultPrevented, false);
-    assert.equal(unknownSelectionPluginFired, 0);
+    assert.equal(unknownSelectionPluginMouseUp, 0);
 
-    // When hideEditingTools is turned off, mouseup/pointerup propagate normally
+    // When hideEditingTools is turned off, mouseup propagates normally
     h.settings.hideEditingTools = false;
     const muAllowed = h.textSpan.dispatch("mouseup", { button: 0, clientX: 50, clientY: 5 });
     assert.equal(muAllowed.propagationStopped, false);
-    assert.equal(unknownSelectionPluginFired, 1);
+    assert.equal(unknownSelectionPluginMouseUp, 1);
+
+    h.controller.detach();
+  });
+
+  it("REGRESSION: blocks TableEditor pointerdown (without preventDefault) so text inside tables is freely drag-selectable and never triggers sticky box-selection", () => {
+    const h = setupHarness({ hideEditingTools: true });
+
+    const tableWidget = new FakeHTMLElement("div", ["cm-table-widget"], h.doc);
+    const cellA = new FakeHTMLElement("td", ["is-selected"], h.doc);
+    const cellContent = new FakeHTMLElement("div", ["cm-content"], h.doc);
+    cellContent.setAttribute("contenteditable", "true");
+    const cellLine = new FakeHTMLElement("div", ["cm-line"], h.doc);
+    cellContent.appendChild(cellLine);
+    cellA.appendChild(cellContent);
+    tableWidget.appendChild(cellA);
+    h.cmContent.appendChild(tableWidget);
+
+    // Entering Live Reading locks cell editing AND clears any stale Live Preview cell box-selection.
+    h.controller.refresh();
+    assert.equal(cellContent.getAttribute("contenteditable"), "false");
+    assert.equal(cellA.classList.contains("is-selected"), false);
+
+    // Obsidian's TableEditor listener on .cm-table-widget must NEVER receive pointerdown or mousedown.
+    let tableEditorPointerDown = 0;
+    let tableEditorMouseDown = 0;
+    tableWidget.addEventListener("pointerdown", () => tableEditorPointerDown++, false);
+    tableWidget.addEventListener("mousedown", () => tableEditorMouseDown++, false);
+
+    const pdRes = cellLine.dispatch("pointerdown", { button: 0, clientX: 20, clientY: 20 });
+    const mdRes = cellLine.dispatch("mousedown", { button: 0, clientX: 20, clientY: 20 });
+
+    assert.equal(pdRes.propagationStopped, true, "Must stop pointerdown before TableEditor hijacks drag into cell box-selection");
+    assert.equal(pdRes.defaultPrevented, false, "Must NOT preventDefault so browser starts native text selection inside table cell");
+    assert.equal(mdRes.propagationStopped, true);
+    assert.equal(mdRes.defaultPrevented, false);
+    assert.equal(tableEditorPointerDown, 0);
+    assert.equal(tableEditorMouseDown, 0);
+
+    // Releasing mouse inside table cell: pointerup propagates normally, mouseup suppresses unknown selection toolbars.
+    const puRes = cellLine.dispatch("pointerup", { button: 0, clientX: 80, clientY: 20 });
+    assert.equal(puRes.propagationStopped, false, "pointerup must never be blocked");
+
+    // Copying selected table text stops before CM6 handlers.copy without preventing native copy.
+    const copyRes = cellLine.dispatch("copy");
+    assert.equal(copyRes.propagationStopped, true);
+    assert.equal(copyRes.defaultPrevented, false);
+
+    h.controller.detach();
+  });
+
+  it("REGRESSION: supports hybrid table selection (single-cell native text select + multi-column rectangular drag, TSV copy, zero sticky hover, outside click dismissal)", () => {
+    const h = setupHarness({ hideEditingTools: true });
+
+    const tableWidget = new FakeHTMLElement("div", ["cm-table-widget"], h.doc);
+    const table = new FakeHTMLElement("table", [], h.doc);
+    const r0 = new FakeHTMLElement("tr", [], h.doc);
+    const r1 = new FakeHTMLElement("tr", [], h.doc);
+    const r2 = new FakeHTMLElement("tr", [], h.doc);
+
+    const mkCell = (tag, text) => {
+      const cell = new FakeHTMLElement(tag, [], h.doc);
+      cell.textContent = text;
+      cell.colSpan = 1;
+      cell.rowSpan = 1;
+      return cell;
+    };
+
+    const h1 = mkCell("th", "Col1");
+    const h2 = mkCell("th", "Col2");
+    const h3 = mkCell("th", "Col3");
+    const a1 = mkCell("td", "A1");
+    const b1 = mkCell("td", "B1");
+    const c1 = mkCell("td", "C1");
+    const a2 = mkCell("td", "A2");
+    const b2 = mkCell("td", "B2");
+    const c2 = mkCell("td", "C2");
+
+    r0.appendChild(h1); r0.appendChild(h2); r0.appendChild(h3);
+    r1.appendChild(a1); r1.appendChild(b1); r1.appendChild(c1);
+    r2.appendChild(a2); r2.appendChild(b2); r2.appendChild(c2);
+    table.appendChild(r0); table.appendChild(r1); table.appendChild(r2);
+    tableWidget.appendChild(table);
+    h.cmContent.appendChild(tableWidget);
+
+    // 1. Dragging WITHIN a single cell (b1 -> b1) must NOT trigger rectangular cell selection
+    b1.dispatch("pointerdown", { button: 0, clientX: 20, clientY: 20 });
+    h.win.dispatchWinEvent("pointermove", { target: b1, buttons: 1, clientX: 35, clientY: 20 });
+    h.win.dispatchWinEvent("pointerup", { target: b1, buttons: 0 });
+    assert.equal(b1.classList.contains("live-reading-cell-selected"), false);
+
+    // 2. Dragging vertically down Column 2 (h2 -> b2) enters rectangular column selection
+    h2.dispatch("pointerdown", { button: 0, clientX: 50, clientY: 10 });
+    h.win.dispatchWinEvent("pointermove", { target: b1, buttons: 1, clientX: 50, clientY: 40 });
+    h.win.dispatchWinEvent("pointermove", { target: b2, buttons: 1, clientX: 50, clientY: 70 });
+    h.win.dispatchWinEvent("pointerup", { target: b2, buttons: 0 });
+
+    assert.equal(h2.classList.contains("live-reading-cell-selected"), true);
+    assert.equal(b1.classList.contains("live-reading-cell-selected"), true);
+    assert.equal(b2.classList.contains("live-reading-cell-selected"), true);
+    assert.equal(a1.classList.contains("live-reading-cell-selected"), false, "Neighboring Col1 must not be selected");
+    assert.equal(c1.classList.contains("live-reading-cell-selected"), false, "Neighboring Col3 must not be selected");
+
+    // 3. Moving mouse over another cell AFTER release must NEVER change or auto-extend selection
+    h.win.dispatchWinEvent("pointermove", { target: c2, buttons: 0, clientX: 90, clientY: 70 });
+    assert.equal(c2.classList.contains("live-reading-cell-selected"), false);
+
+    // 4. Ctrl/Cmd+C copies exact column TSV
+    let copiedText = "";
+    const copyRes = h.doc.dispatchDocEvent("copy", {
+      clipboardData: {
+        setData(type, val) {
+          if (type === "text/plain") copiedText = val;
+        },
+      },
+    });
+    assert.equal(copyRes.defaultPrevented, true);
+    assert.equal(copiedText, "Col2\nB1\nB2");
+
+    // 5. Right-clicking inside selected cell preserves selection and exposes Copy in context menu
+    b1.dispatch("pointerdown", { button: 2, clientX: 50, clientY: 40 });
+    b1.dispatch("contextmenu", { button: 2 });
+    const menuTitles = lastMenuItems.filter((x) => !x.separator).map((x) => x.title);
+    assert.equal(menuTitles[0], "Copy");
+    assert.equal(b1.classList.contains("live-reading-cell-selected"), true);
+
+    // 6. Clicking outside the table immediately clears rectangular selection
+    h.doc.dispatchDocEvent("pointerdown", { target: h.textSpan, button: 0 });
+    assert.equal(h2.classList.contains("live-reading-cell-selected"), false);
+    assert.equal(b1.classList.contains("live-reading-cell-selected"), false);
+    assert.equal(b2.classList.contains("live-reading-cell-selected"), false);
 
     h.controller.detach();
   });

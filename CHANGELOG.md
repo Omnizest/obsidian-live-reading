@@ -2,6 +2,26 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.6] - 2026-12-19
+
+### Added
+- **Smart table selection (in-cell text & multi-column box selection)**:
+  - Dragging, double-clicking, or triple-clicking inside a single table cell selects exact text within that cell.
+  - Dragging across cells automatically switches to rectangular cell selection—supporting single-column vertical selection, multi-column blocks, and multi-row ranges with a single continuous outer border matching Live Preview.
+  - Pressing `Ctrl/Cmd+C` (or right-clicking **Copy**) copies the selected cells in tab-separated format ready to paste into Excel, spreadsheets, or notes; clicking outside the table or pressing `Escape` immediately clears the selection.
+
+### Fixed
+- **Selection & cursor handoff on "Edit this note"**: Selecting text in reading mode and clicking **Edit this note** in the right-click menu now immediately switches to Live Preview with the selected text revealed in Markdown source and the editor cursor focused right where you selected (or right-clicked), ready to edit without losing your place.
+- **Sticky table selection on hover**: Releasing the mouse after dragging across a table always ends selection immediately—moving the pointer over the table afterward never auto-selects or extends cells.
+- **Markdown edge cases**:
+  - Clicking an external Markdown image (`![alt](https://...)`) no longer opens the image URL in the browser.
+  - A stray unclosed `[[` earlier on a line no longer prevents clicking a valid `[[wikilink]]` later on the same line.
+  - Notes with code blocks containing text after triple backticks or notes without blank lines containing `**bold**` / `~~strikethrough~~` now stay cleanly rendered without revealing syntax.
+  - Closing a reading tab directly no longer leaves stale state behind.
+
+### Improved
+- **Faster, lighter, and more reliable**: Streamlined the plugin and its styles for noticeably snappier table selection, scrolling, and mode switching across large notes and tables.
+
 ## [1.0.5] - 2026-12-19
 
 ### Fixed

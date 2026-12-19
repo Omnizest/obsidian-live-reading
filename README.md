@@ -29,7 +29,7 @@ Built around a unified single-pipeline approach, **Live Reading** keeps you insi
 | **Source mode friendly** | Enter from Source mode and press `Ctrl/Cmd+E` again to return to Source mode; switch directly to Source mode anytime from the status bar menu. |
 | **Task checkbox toggling** | Check or uncheck `- [ ]` / `- [x]` tasks (including nested tasks and Callout tasks) while keeping everything else strictly read-only. |
 | **Single-click navigation** | Left-click opens wikilinks `[[...]]`, Markdown links, external URLs, footnotes, and `#tags`; supports `Ctrl/Cmd+Click` / middle-click (new tab), `Ctrl/Cmd+Alt+Click` (split right), and `Ctrl/Cmd+Alt+Shift+Click` (new window). |
-| **Native text selection & copy** | Drag-select text smoothly across headings, tables, callouts, properties, code blocks, and margins with `Ctrl/Cmd+C` copy, `Ctrl/Cmd+A` select note body, and a clean reading context menu. |
+| **Native text & table selection** | Drag-select text smoothly across headings, callouts, properties, code blocks, and single table cells, or drag across cells for rectangular column/multi-column selection with tab-separated `Ctrl/Cmd+C` copy and a clean reading context menu. |
 | **Editing toolbar compatibility** | Visually hides third-party Markdown editing and selection toolbars (Editing Toolbar in top/fixed/cMenu/following modes, cMenu, Highlightr, and other formatting bars) while preserving layout space for zero shift. |
 | **Outline & search support** | Clicking Outline headings or jumping to `Ctrl/Cmd+F` matches scrolls smoothly without revealing `#` syntax. |
 | **Tab or global scope** | Per-tab by default, or switch all open Markdown tabs together in global mode. |
@@ -104,7 +104,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 npm install
 npm run typecheck   # TypeScript strict type checking
 npm run lint        # Obsidian official ESLint review checks
-npm test            # Run automated unit & regression tests (61 cases)
+npm test            # Run automated unit, regression & property-based tests (72 suites/cases, 1,300+ randomized checks)
 npm run build       # Build production main.js bundle
 npm run dev         # Watch mode for active development
 ```

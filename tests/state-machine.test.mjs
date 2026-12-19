@@ -513,4 +513,64 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
       false
     );
   });
+
+  it("PROPERTY 6: randomized 100-step mode-switching & tab-lifecycle walk never locks up, never unmounts toolbars, and prunes closed tabs", async () => {
+    const leafA = createTab({ file: "A.md", mode: "source", source: false });
+    const leafB = createTab({ file: "B.md", mode: "source", source: true });
+    activeLeaf = leafA;
+
+    let seed = 0x1060cafe;
+    const rng = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const tabs = [leafA, leafB];
+    for (let step = 0; step < 100; step++) {
+      const leaf = tabs[Math.floor(rng() * tabs.length)];
+      activeLeaf = leaf;
+      const op = Math.floor(rng() * 7);
+
+      if (op === 0) {
+        await plugin.toggleLiveReading(leaf.view);
+      } else if (op === 1) {
+        await leaf.view.setState({ ...leaf.view.getState(), mode: "preview" }, { history: false });
+      } else if (op === 2) {
+        await leaf.view.setState({ ...leaf.view.getState(), mode: "source", source: true }, { history: false });
+        assert.equal(isLiveReadingActive(leaf.view), false, "Explicit Source mode must always exit Live Reading");
+      } else if (op === 3) {
+        await plugin.exitToLivePreview(leaf.view);
+        assert.equal(isLiveReadingActive(leaf.view), false, "exitToLivePreview must never lock up");
+      } else if (op === 4) {
+        await plugin.exitToSourceMode(leaf.view);
+        assert.equal(isLiveReadingActive(leaf.view), false, "exitToSourceMode must never lock up");
+      } else if (op === 5) {
+        await plugin.openInNativeReadingView(leaf.view);
+        assert.equal(leaf.view.getMode(), "preview");
+        assert.equal(isLiveReadingActive(leaf.view), false);
+      } else {
+        await leaf.view.setState({ ...leaf.view.getState(), file: `Note_${step}.md` }, { history: false });
+      }
+
+      // Global invariant: Live Reading NEVER spoofs getMode()='preview' (would unmount top toolbars & cause shift)
+      if (isLiveReadingActive(leaf.view)) {
+        assert.equal(leaf.view.getMode(), "source");
+      }
+    }
+
+    // CE #6 regression: closing a Live Reading tab without toggling off must be pruned on layout-change
+    await plugin.exitToLivePreview(leafA.view);
+    await plugin.exitToLivePreview(leafB.view);
+    await plugin.toggleLiveReading(leafA.view);
+    assert.equal(isLiveReadingActive(leafA.view), true);
+    leafA.view.containerEl.isConnected = false;
+    activeLeaf = leafB;
+    for (const cb of workspaceEvents.get("layout-change") ?? []) cb();
+    assert.equal(
+      globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
+      false
+    );
+  });
 });

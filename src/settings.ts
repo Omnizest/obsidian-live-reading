@@ -4,23 +4,14 @@ import type LiveReadingPlugin from "./main";
 export type ReadingScope = "tab" | "global";
 
 export interface LiveReadingSettings {
-  /** Take over Obsidian's native Reading Mode toggle (Ctrl+E & top-right button). */
   takeOverNativeToggle: boolean;
-  /** Whether toggling reading mode affects only the active tab or all open Markdown tabs. */
   scope: ReadingScope;
-  /** Allow toggling task list checkboxes (- [ ] / - [x]) while in Live Reading mode. */
   allowCheckboxToggle: boolean;
-  /** Open internal wikilinks, markdown links, external URLs, and tags with a single left-click. */
   singleClickLinks: boolean;
-  /** Hide edit-only affordances (edit-block buttons, table add/drag handles, cursor, active line). */
   hideEditControls: boolean;
-  /** Keep editor line numbers visible in Live Reading mode (when enabled in Obsidian). */
   showLineNumbers: boolean;
-  /** Report reading mode to Markdown editing toolbar plugins and hide their toolbars in Live Reading. */
   hideEditingTools: boolean;
-  /** Prevent editing the inline note title while in Live Reading mode. */
   lockInlineTitle: boolean;
-  /** Show a clickable Live Reading badge in the status bar. */
   showStatusBadge: boolean;
 }
 
@@ -36,6 +27,62 @@ export const DEFAULT_SETTINGS: LiveReadingSettings = {
   showStatusBadge: true,
 };
 
+type BooleanSettingKey = {
+  [K in keyof LiveReadingSettings]: LiveReadingSettings[K] extends boolean ? K : never;
+}[keyof LiveReadingSettings];
+
+interface ToggleSpec {
+  key: BooleanSettingKey;
+  name: string;
+  desc: string;
+  afterChange?: "refresh" | "statusBar";
+}
+
+const TOGGLE_SPECS: readonly ToggleSpec[] = [
+  {
+    key: "allowCheckboxToggle",
+    name: "Allow toggling task checkboxes",
+    desc: "Allow clicking task list checkboxes (- [ ] / - [x]) to check or uncheck them while keeping everything else strictly read-only.",
+    afterChange: "refresh",
+  },
+  {
+    key: "singleClickLinks",
+    name: "Single-click to open links",
+    desc: "Open internal wikilinks, Markdown links, external URLs, and tags with a single left-click (Ctrl/Cmd+Click or middle-click opens in a new tab).",
+    afterChange: "refresh",
+  },
+  {
+    key: "hideEditControls",
+    name: "Hide edit-only controls",
+    desc: "Hide block edit buttons (</>) and table row/column add and drag handles while in reading mode.",
+    afterChange: "refresh",
+  },
+  {
+    key: "showLineNumbers",
+    name: "Show line numbers",
+    desc: "Keep editor line numbers visible while in reading mode (when enabled in Obsidian's editor settings). Turn off to hide line numbers like native reading view.",
+    afterChange: "refresh",
+  },
+  {
+    key: "hideEditingTools",
+    name: "Hide Markdown editing tools",
+    desc: "Visually hide Markdown editing toolbars (such as Editing Toolbar or cMenu) while preserving layout space so note content never shifts.",
+    afterChange: "refresh",
+  },
+  {
+    key: "lockInlineTitle",
+    name: "Lock inline title",
+    desc: "Make the inline note title at the top of the editor non-editable while in reading mode.",
+    afterChange: "refresh",
+  },
+  {
+    key: "showStatusBadge",
+    name: "Show status bar indicator",
+    desc: "Display a clickable indicator in the status bar while reading a note.",
+    afterChange: "statusBar",
+  },
+];
+
 export class LiveReadingSettingTab extends PluginSettingTab {
   plugin: LiveReadingPlugin;
 
@@ -48,19 +95,11 @@ export class LiveReadingSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
-    new Setting(containerEl)
-      .setName("Take over native reading view")
-      .setDesc(
-        "Intercept the reading view button and Ctrl/Cmd+E shortcut to enter Live Reading instead of the separate HTML reading view. You can still use the 'Open in native reading view' command anytime."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.takeOverNativeToggle)
-          .onChange(async (value) => {
-            this.plugin.settings.takeOverNativeToggle = value;
-            await this.plugin.saveSettings();
-          })
-      );
+    this.addToggle(containerEl, {
+      key: "takeOverNativeToggle",
+      name: "Take over native reading view",
+      desc: "Intercept the reading view button and Ctrl/Cmd+E shortcut to enter Live Reading instead of the separate HTML reading view. You can still use the 'Open in native reading view' command anytime.",
+    });
 
     new Setting(containerEl)
       .setName("Reading mode scope")
@@ -78,108 +117,23 @@ export class LiveReadingSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName("Allow toggling task checkboxes")
-      .setDesc(
-        "Allow clicking task list checkboxes (- [ ] / - [x]) to check or uncheck them while keeping everything else strictly read-only."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.allowCheckboxToggle)
-          .onChange(async (value) => {
-            this.plugin.settings.allowCheckboxToggle = value;
-            await this.plugin.saveSettings();
-            this.plugin.refreshAllViews();
-          })
-      );
+    for (const spec of TOGGLE_SPECS) {
+      this.addToggle(containerEl, spec);
+    }
+  }
 
+  private addToggle(containerEl: HTMLElement, spec: ToggleSpec): void {
     new Setting(containerEl)
-      .setName("Single-click to open links")
-      .setDesc(
-        "Open internal wikilinks, Markdown links, external URLs, and tags with a single left-click (Ctrl/Cmd+Click or middle-click opens in a new tab)."
-      )
+      .setName(spec.name)
+      .setDesc(spec.desc)
       .addToggle((toggle) =>
         toggle
-          .setValue(this.plugin.settings.singleClickLinks)
+          .setValue(this.plugin.settings[spec.key])
           .onChange(async (value) => {
-            this.plugin.settings.singleClickLinks = value;
+            this.plugin.settings[spec.key] = value;
             await this.plugin.saveSettings();
-            this.plugin.refreshAllViews();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Hide edit-only controls")
-      .setDesc(
-        "Hide block edit buttons (</>) and table row/column add and drag handles while in reading mode."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.hideEditControls)
-          .onChange(async (value) => {
-            this.plugin.settings.hideEditControls = value;
-            await this.plugin.saveSettings();
-            this.plugin.refreshAllViews();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Show line numbers")
-      .setDesc(
-        "Keep editor line numbers visible while in reading mode (when enabled in Obsidian's editor settings). Turn off to hide line numbers like native reading view."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.showLineNumbers)
-          .onChange(async (value) => {
-            this.plugin.settings.showLineNumbers = value;
-            await this.plugin.saveSettings();
-            this.plugin.refreshAllViews();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Hide Markdown editing tools")
-      .setDesc(
-        "Visually hide Markdown editing toolbars (such as Editing Toolbar or cMenu) while preserving layout space so note content never shifts."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.hideEditingTools)
-          .onChange(async (value) => {
-            this.plugin.settings.hideEditingTools = value;
-            await this.plugin.saveSettings();
-            this.plugin.refreshAllViews();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Lock inline title")
-      .setDesc(
-        "Make the inline note title at the top of the editor non-editable while in reading mode."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.lockInlineTitle)
-          .onChange(async (value) => {
-            this.plugin.settings.lockInlineTitle = value;
-            await this.plugin.saveSettings();
-            this.plugin.refreshAllViews();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Show status bar indicator")
-      .setDesc(
-        "Display a clickable indicator in the status bar while reading a note."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.showStatusBadge)
-          .onChange(async (value) => {
-            this.plugin.settings.showStatusBadge = value;
-            await this.plugin.saveSettings();
-            this.plugin.updateStatusBar();
+            if (spec.afterChange === "refresh") this.plugin.refreshAllViews();
+            else if (spec.afterChange === "statusBar") this.plugin.updateStatusBar();
           })
       );
   }
