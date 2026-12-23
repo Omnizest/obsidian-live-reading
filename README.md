@@ -25,7 +25,7 @@ Built around a unified single-pipeline approach, **Live Reading** keeps you insi
 | :--- | :--- |
 | **100% visual consistency** | Zero layout shift, zero font or spacing change, and zero scroll jump between Live Preview and reading mode. |
 | **No Markdown syntax reveal** | Clicking or selecting text never unfolds `#`, `**`, `[[]]`, tables, callouts, LaTeX math, or code fences. |
-| **Native UI takeover** | Seamlessly takes over `Ctrl/Cmd+E`, the top-right reading/editing button, and the bottom-right status bar mode switcher and menu checkmark. |
+| **Native UI takeover** | Seamlessly takes over `Ctrl/Cmd+E`, the top-right reading/editing button, the bottom-right status bar mode switcher, and Obsidian 1.16+ mobile/pane reading menus with synced checkmarks. |
 | **Source mode friendly** | Enter from Source mode and press `Ctrl/Cmd+E` again to return to Source mode; switch directly to Source mode anytime from the status bar menu. |
 | **Task checkbox toggling** | Check or uncheck `- [ ]` / `- [x]` tasks (including nested tasks and Callout tasks) while keeping everything else strictly read-only. |
 | **Single-click navigation** | Left-click opens wikilinks `[[...]]`, Markdown links, external URLs, footnotes, and `#tags`; supports `Ctrl/Cmd+Click` / middle-click (new tab), `Ctrl/Cmd+Alt+Click` (split right), and `Ctrl/Cmd+Alt+Shift+Click` (new window). |
@@ -94,7 +94,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 1. **Per-editor CodeMirror 6 extension (`src/cm-extension.ts`)**: Uses a CM6 `StateField` to provide `EditorState.readOnly`, `contenteditable="false"` via `EditorView.contentAttributes` (so CM6 never interferes with native browser text selection), and a `transactionFilter` that blocks user mutations and pointer selection updates while converting `scrollIntoView` jumps into pure scroll effects and allowing remote sync and intentional checkbox edits.
 2. **Safe cursor parking (`findSafeCursorPosition`)**: Parks the hidden CM6 selection on a blank line outside YAML frontmatter, code fences, and `$$` math blocks (with plain-text and CSS fallbacks for notes without blank lines) so every syntax element stays fully rendered.
 3. **Capture-phase DOM controller (`src/dom-handler.ts` & `src/link-parser.ts`)**: Intercepts clicks inside `.cm-content` in capture phase to prevent widget, table, or callout edit activation while preserving native browser text selection, reading context menus, keyboard scrolling, folding, copy-code buttons, single-click link/footnote opening, and checkbox toggling.
-4. **Native view, toolbar & UI synchronization (`src/main.ts`, `src/menu-patcher.ts`, & `src/toolbar-detector.ts`)**: Wraps `MarkdownView.prototype.setState` / `getState` and `markdown:toggle-preview`, keeping the top-right toggle button and bottom-right status bar switcher/menu in sync while visually hiding known and unknown Markdown editing toolbars with zero layout shift.
+4. **Native view, toolbar & UI synchronization (`src/main.ts`, `src/menu-patcher.ts`, & `src/toolbar-detector.ts`)**: Wraps `MarkdownView.prototype.setState` / `getState` / `onPaneMenu` and `markdown:toggle-preview`, keeping the top-right toggle button, bottom-right status bar switcher, and Obsidian 1.16+ mobile native menus in sync while visually hiding known and unknown Markdown editing toolbars with zero layout shift.
 
 ---
 
@@ -104,7 +104,7 @@ Copy `main.js`, `manifest.json`, and `styles.css` into `<YourVault>/.obsidian/pl
 npm install
 npm run typecheck   # TypeScript strict type checking
 npm run lint        # Obsidian official ESLint review checks
-npm test            # Run automated unit, regression & property-based tests (72 suites/cases, 1,300+ randomized checks)
+npm test            # Run automated unit, regression & property-based tests (75 cases, 1,300+ randomized checks)
 npm run build       # Build production main.js bundle
 npm run dev         # Watch mode for active development
 ```

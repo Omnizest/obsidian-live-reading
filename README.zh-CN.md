@@ -25,7 +25,7 @@
 | :--- | :--- |
 | **100% 样式一致** | 实时阅览与阅读模式共享同一套渲染，字体、段距、表格、Callout、主题和滚动位置零变化。 |
 | **点击不露源码** | 无论点击还是拖选文字，都不会展开 `#`、`**`、`[[]]`、表格、Callout、LaTeX 公式或代码块源码。 |
-| **原生界面无缝接管** | 直接接管 `Ctrl/Cmd+E`、右上角阅读/编辑切换按钮以及右下角状态栏模式图标和弹出菜单对勾。 |
+| **原生界面无缝接管** | 直接接管 `Ctrl/Cmd+E`、右上角阅读/编辑切换按钮、右下角状态栏模式菜单，以及 Obsidian 1.16+ 手机端/更多选项原生菜单与勾选状态。 |
 | **友好兼容源码模式** | 从源码模式按 `Ctrl/Cmd+E` 进入阅读，再按一次自动回到源码模式；阅读态也可随时从状态栏切回源码模式。 |
 | **支持勾选任务清单** | 阅读模式下可直接点击勾选/取消 `- [ ]` / `- [x]`（含嵌套任务和 Callout 内任务），其余内容严格只读。 |
 | **单击直接打开链接** | 左键单击打开双链 `[[...]]`、Markdown 链接、外链、脚注和 `#标签`；支持 `Ctrl/Cmd+点击` 或中键（新标签页）、`Ctrl/Cmd+Alt+点击`（右侧分栏）及 `Ctrl/Cmd+Alt+Shift+点击`（新窗口）。 |
@@ -94,7 +94,7 @@ npm run build
 1. **按编辑器实例隔离的 CM6 扩展（`src/cm-extension.ts`）**：通过 CodeMirror 6 `StateField` 为每个编辑器独立提供 `EditorState.readOnly`、`EditorView.contentAttributes` 的 `contenteditable="false"`（不干扰浏览器原生划词选区）和 `transactionFilter`，拦截用户输入和选区跳转，把大纲/搜索的 `scrollIntoView` 转为纯滚动效果，同时放行外部文件同步和任务勾选修改。
 2. **安全光标停靠（`findSafeCursorPosition`）**：进入阅读模式时自动把隐藏的 CM6 光标停靠到 YAML Frontmatter、代码块、块级公式之外的安全空行（无空行文档自动降级到纯文本位点或 CSS 兜底），保证全文所有元素维持完整渲染态。
 3. **捕获阶段 DOM 交互层（`src/dom-handler.ts` & `src/link-parser.ts`）**：在捕获阶段拦截 `.cm-content` 内会触发编辑或源码展开的点击事件，同时保留浏览器原生划词复制、阅读态右键菜单、键盘滚屏、标题/Callout 折叠、复制代码按钮、单击链接/脚注跳转与任务勾选。
-4. **原生视图、工具栏与界面同步（`src/main.ts`、`src/menu-patcher.ts` 与 `src/toolbar-detector.ts`）**：接管 `MarkdownView.prototype.setState` / `getState` 与 `markdown:toggle-preview`，同步顶部切换按钮、底部状态栏图标及弹出菜单对勾状态，并以零抖动方式通用隐藏已知及未知的 Markdown 编辑工具栏。
+4. **原生视图、工具栏与界面同步（`src/main.ts`、`src/menu-patcher.ts` 与 `src/toolbar-detector.ts`）**：接管 `MarkdownView.prototype.setState` / `getState` / `onPaneMenu` 与 `markdown:toggle-preview`，同步顶部切换按钮、底部状态栏图标及 Obsidian 1.16+ 手机端原生菜单对勾状态，并以零抖动方式通用隐藏已知及未知的 Markdown 编辑工具栏。
 
 ---
 
@@ -104,7 +104,7 @@ npm run build
 npm install
 npm run typecheck   # TypeScript 严格类型检查
 npm run lint        # Obsidian 官方 eslint-plugin-obsidianmd 审核检查
-npm test            # 运行全部单元测试、回归测试与属性测试（72 项，含 1,300+ 随机不变量校验）
+npm test            # 运行全部单元测试、回归测试与属性测试（75 项，含 1,300+ 随机不变量校验）
 npm run build       # 构建生产版 main.js
 npm run dev         # 开发监听模式
 ```

@@ -2,6 +2,12 @@
 
 All notable changes to **Live Reading** will be documented in this file.
 
+## [1.0.7] - 2026-12-23
+
+### Fixed
+- **Obsidian 1.16.2+ mobile reading toggle & checkmark sync**: Fixed an issue on Obsidian Mobile 1.16.2 where tapping the **Read** button while in reading mode did not switch back to editing mode and did not display the active checkmark (`✓`). Tapping **Read** now smoothly toggles between reading and editing modes (restoring Source mode if you entered from Source mode) with the checkmark accurately appearing in reading mode and clearing upon returning to editing mode.
+- **Direct mode switching from mobile & pane menus**: Selecting **Source mode** or **Live Preview** from the note options menu while in reading mode now exits reading mode directly into the chosen mode without affecting other menu actions (such as Rename) or causing any desktop toolbar shift.
+
 ## [1.0.6] - 2026-12-19
 
 ### Added

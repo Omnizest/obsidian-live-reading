@@ -114,6 +114,121 @@ class MockMarkdownView {
       this.file = { path: state.file };
     }
   }
+
+  onPaneMenu(menu, source) {
+    const isPreview = this.getMode() === "preview";
+    const isSource = !isPreview && this._state.source === true;
+    menu.addItem((item) => {
+      item
+        .setTitle("阅读")
+        .setIcon("book-open")
+        .setSection("view")
+        .setChecked(isPreview)
+        .onClick(() => {
+          void this.setState(
+            { ...this.getState(), mode: isPreview ? "source" : "preview" },
+            { history: false }
+          );
+        });
+    });
+    menu.addItem((item) => {
+      item
+        .setTitle("源码模式")
+        .setIcon("code-2")
+        .setSection("view")
+        .setChecked(isSource)
+        .onClick(() => {
+          void this.setState(
+            { ...this.getState(), mode: "source", source: !isSource },
+            { history: false }
+          );
+        });
+    });
+    if (source === "submenu-switcher") {
+      menu.addItem((parent) => {
+        parent.setTitle("视图");
+        const sub = parent.setSubmenu();
+        sub.addItem((item) => {
+          item
+            .setTitle("阅读")
+            .setIcon("lucide-book-open")
+            .setChecked(isPreview)
+            .onClick(() => {
+              void this.setState({ ...this.getState(), mode: "preview" }, { history: false });
+            });
+        });
+        sub.addItem((item) => {
+          item
+            .setTitle("实时预览")
+            .setIcon("lucide-edit-3")
+            .setChecked(!isPreview && !isSource)
+            .onClick(() => {
+              void this.setState({ ...this.getState(), mode: "source", source: false }, { history: false });
+            });
+        });
+      });
+    }
+    menu.addItem((item) => {
+      item
+        .setTitle("重命名")
+        .setIcon("pencil")
+        .setSection("action")
+        .onClick(() => {
+          this._renameClicks = (this._renameClicks ?? 0) + 1;
+        });
+    });
+  }
+}
+
+class MockMenuItem {
+  constructor() {
+    this.title = "";
+    this.icon = null;
+    this.section = "";
+    this.checked = null;
+    this.callbacks = [];
+    this.submenu = null;
+  }
+  setTitle(t) {
+    this.title = t;
+    return this;
+  }
+  setIcon(icon) {
+    this.icon = icon;
+    return this;
+  }
+  setSection(section) {
+    this.section = section;
+    return this;
+  }
+  setChecked(checked) {
+    this.checked = checked;
+    return this;
+  }
+  onClick(cb) {
+    // Track all registrations to verify duplicate native listeners are never left behind.
+    this.callbacks.push(cb);
+    return this;
+  }
+  setSubmenu() {
+    this.submenu = new MockMenu();
+    return this.submenu;
+  }
+  triggerClick(evt = {}) {
+    for (const cb of this.callbacks) cb(evt);
+  }
+}
+
+class MockMenu {
+  constructor() {
+    this.items = [];
+  }
+  addItem(cb) {
+    const item = new MockMenuItem();
+    cb(item);
+    this.items.push(item);
+    return this;
+  }
 }
 
 class MockPlugin {
@@ -499,6 +614,118 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
     );
   });
 
+  it("REGRESSION (Mobile 1.16.2): onPaneMenu shows checkmark on Reading item and clicking it exits Live Reading cleanly", async () => {
+    const leaf = createTab({ file: "A.md", mode: "source", source: false });
+    const view = leaf.view;
+
+    // 1. In Editing mode: Reading item is unchecked; tapping it enters Live Reading.
+    const menu1 = new MockMenu();
+    view.onPaneMenu(menu1, "more-options");
+    const readItem1 = menu1.items.find((i) => i.title === "阅读");
+    assert.equal(readItem1.checked, false);
+    readItem1.triggerClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(isLiveReadingActive(view), true);
+
+    // 2. In Live Reading: Reading item shows native checkmark (✓), Rename stays untouched,
+    // and only a single click callback is registered (no duplicate native listener).
+    const menu2 = new MockMenu();
+    view.onPaneMenu(menu2, "more-options");
+    const readItem2 = menu2.items.find((i) => i.title === "阅读");
+    const renameItem2 = menu2.items.find((i) => i.title === "重命名");
+    assert.equal(readItem2.checked, true, "Reading item must display native checkmark in Live Reading");
+    assert.equal(readItem2.callbacks.length, 1, "Must replace native onClick without stacking listeners");
+    assert.equal(renameItem2.checked, null, "Rename (pencil) must not be touched");
+    renameItem2.triggerClick();
+    assert.equal(view._renameClicks, 1, "Rename keeps its native handler");
+
+    // 3. Tapping Reading item while checked switches back to Editing mode and clears checkmark.
+    readItem2.triggerClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getState().source, false);
+
+    const menu3 = new MockMenu();
+    view.onPaneMenu(menu3, "more-options");
+    const readItem3 = menu3.items.find((i) => i.title === "阅读");
+    assert.equal(readItem3.checked, false, "Checkmark must disappear after exiting Live Reading");
+
+    // 4. Entering from Source mode and toggling via Reading item restores Source mode.
+    await view.setState({ file: "A.md", mode: "source", source: true }, { history: false });
+    await plugin.toggleLiveReading(view);
+    assert.equal(isLiveReadingActive(view), true);
+    const menu4 = new MockMenu();
+    view.onPaneMenu(menu4, "more-options");
+    menu4.items.find((i) => i.title === "阅读").triggerClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getState().source, true);
+
+    // 5. Clicking Source mode in onPaneMenu exits Live Reading directly into Source mode,
+    // and Alt+Click on Reading opens Native Reading View.
+    await plugin.exitToLivePreview(view);
+    await plugin.toggleLiveReading(view);
+    const menu5 = new MockMenu();
+    view.onPaneMenu(menu5, "more-options");
+    menu5.items.find((i) => i.title === "源码模式").triggerClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getState().source, true);
+
+    await plugin.toggleLiveReading(view);
+    const menu6 = new MockMenu();
+    view.onPaneMenu(menu6, "more-options");
+    menu6.items.find((i) => i.title === "阅读").triggerClick({ altKey: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getMode(), "preview");
+  });
+
+  it("REGRESSION (Mobile 1.16.2): submenu mode switcher moves checkmark from Live Preview to Reading and exits cleanly", async () => {
+    const leaf = createTab({ file: "A.md", mode: "source", source: false });
+    const view = leaf.view;
+    await plugin.toggleLiveReading(view);
+
+    const menu = new MockMenu();
+    view.onPaneMenu(menu, "submenu-switcher");
+    const sub = menu.items.find((i) => i.title === "视图").submenu;
+    const subRead = sub.items.find((i) => i.title === "阅读");
+    const subLive = sub.items.find((i) => i.title === "实时预览");
+
+    assert.equal(subRead.checked, true);
+    assert.equal(subLive.checked, false);
+
+    subLive.triggerClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getState().source, false);
+  });
+
+  it("REGRESSION (Mobile 1.16.2): repeat setState({ mode: 'preview' }) on same file exits Live Reading, while same-file source=false keeps it active", async () => {
+    const leaf = createTab({ file: "A.md", mode: "source", source: false });
+    const view = leaf.view;
+
+    // Enter Live Reading
+    await view.setState({ file: "A.md", mode: "preview" }, { history: false });
+    assert.equal(isLiveReadingActive(view), true);
+
+    // Same-file navigation / outline jump sending { mode: "source", source: false } must keep Live Reading active
+    await view.setState({ file: "A.md", mode: "source", source: false }, { history: false });
+    assert.equal(isLiveReadingActive(view), true);
+
+    // Repeat mode="preview" on same file (fallback when a native mobile button sees getMode()==="source") exits cleanly
+    await view.setState({ file: "A.md", mode: "preview" }, { history: false });
+    assert.equal(isLiveReadingActive(view), false);
+    assert.equal(view.getMode(), "source");
+    assert.equal(view.getState().source, false);
+  });
+
   it("cleans up all active views and prototype patches on unload()", async () => {
     const leaf = createTab({ file: "A.md", mode: "source", source: false });
     await plugin.toggleLiveReading(leaf.view);
@@ -512,6 +739,9 @@ describe("LiveReadingPlugin State Machine & Interception", () => {
       globalThis.document.body.classList.contains("live-reading-active-hide-editing-tools"),
       false
     );
+    const menuAfterUnload = new MockMenu();
+    leaf.view.onPaneMenu(menuAfterUnload, "more-options");
+    assert.equal(menuAfterUnload.items.find((i) => i.title === "阅读").checked, false);
   });
 
   it("PROPERTY 6: randomized 100-step mode-switching & tab-lifecycle walk never locks up, never unmounts toolbars, and prunes closed tabs", async () => {

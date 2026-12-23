@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, Plugin, ViewStateResult, WorkspaceLeaf, setIcon } from "obsidian";
+import { MarkdownView, Menu, MenuItem, Notice, Plugin, ViewStateResult, WorkspaceLeaf, setIcon } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import { createLiveReadingExtension, isEditorInLiveReading, setEditorLiveReading } from "./cm-extension";
 import { LiveReadingDomController } from "./dom-handler";
@@ -57,6 +57,47 @@ const VIEW_CLASS_BITS: ReadonlyArray<readonly [number, string]> = [
   [BIT_NO_SAFE_LINE, "live-reading-no-safe-line"],
 ];
 
+const READING_MENU_ICON_NAMES = new Set([
+  "book-open",
+  "lucide-book-open",
+  "book-open-check",
+  "lucide-book-open-check",
+]);
+
+const EYE_MENU_ICON_NAMES = new Set(["eye", "lucide-eye"]);
+
+const SOURCE_MENU_ICON_NAMES = new Set([
+  "code-2",
+  "lucide-code-2",
+  "code",
+  "lucide-code",
+  "code-xml",
+  "lucide-code-xml",
+]);
+
+const EDIT_MENU_ICON_NAMES = new Set([
+  "edit-3",
+  "lucide-edit-3",
+  "edit",
+  "lucide-edit",
+  "pencil",
+  "lucide-pencil",
+  "pencil-line",
+  "lucide-pencil-line",
+  "pen-line",
+  "lucide-pen-line",
+  "pen",
+  "lucide-pen",
+  "square-pen",
+  "lucide-square-pen",
+  "file-edit",
+  "lucide-file-edit",
+  "file-pen",
+  "lucide-file-pen",
+  "file-pen-line",
+  "lucide-file-pen-line",
+]);
+
 function getPrototypeMethod(proto: object, key: string): unknown {
   let cur: object | null = proto;
   while (cur) {
@@ -65,6 +106,12 @@ function getPrototypeMethod(proto: object, key: string): unknown {
     cur = Object.getPrototypeOf(cur) as object | null;
   }
   return undefined;
+}
+
+function restorePatchedMethod(obj: object, key: string, hadOwn: boolean, orig: unknown): void {
+  const rec = obj as Record<string, unknown>;
+  if (hadOwn) rec[key] = orig;
+  else delete rec[key];
 }
 
 export default class LiveReadingPlugin extends Plugin {
@@ -78,6 +125,7 @@ export default class LiveReadingPlugin extends Plugin {
 
   private origSetState: ((this: MarkdownView, state: unknown, result: ViewStateResult) => Promise<void>) | null = null;
   private origGetState: ((this: MarkdownView) => Record<string, unknown>) | null = null;
+  private origOnPaneMenu: ((this: MarkdownView, menu: Menu, source: string) => void) | null = null;
   private origTogglePreviewCheck: ((this: ObsidianCommand, checking: boolean) => boolean | void) | null = null;
   private patchedTogglePreviewCmd: ObsidianCommand | null = null;
 
@@ -201,6 +249,7 @@ export default class LiveReadingPlugin extends Plugin {
 
     if (this.origSetState) { MarkdownView.prototype.setState = this.origSetState; this.origSetState = null; }
     if (this.origGetState) { MarkdownView.prototype.getState = this.origGetState; this.origGetState = null; }
+    if (this.origOnPaneMenu) { MarkdownView.prototype.onPaneMenu = this.origOnPaneMenu; this.origOnPaneMenu = null; }
     if (this.patchedTogglePreviewCmd && this.origTogglePreviewCheck) {
       this.patchedTogglePreviewCmd.checkCallback = this.origTogglePreviewCheck;
       this.patchedTogglePreviewCmd = null;
@@ -525,6 +574,7 @@ export default class LiveReadingPlugin extends Plugin {
   private patchMarkdownViewState(): void {
     const origSetState = getPrototypeMethod(MarkdownView.prototype, "setState") as typeof this.origSetState;
     const origGetState = getPrototypeMethod(MarkdownView.prototype, "getState") as typeof this.origGetState;
+    const origOnPaneMenu = getPrototypeMethod(MarkdownView.prototype, "onPaneMenu") as typeof this.origOnPaneMenu;
     if (!origSetState || !origGetState) return;
     this.origSetState = origSetState;
     this.origGetState = origGetState;
@@ -540,6 +590,163 @@ export default class LiveReadingPlugin extends Plugin {
       result: ViewStateResult
     ): Promise<void> {
       return handleSetState(this, state, result);
+    };
+
+    if (origOnPaneMenu) {
+      this.origOnPaneMenu = origOnPaneMenu;
+      const handleOnPaneMenu = this.handleInterceptedOnPaneMenu.bind(this, origOnPaneMenu);
+      MarkdownView.prototype.onPaneMenu = function (this: MarkdownView, menu: Menu, source: string): void {
+        handleOnPaneMenu(this, menu, source);
+      };
+    }
+  }
+
+  /**
+   * Patches Obsidian's pane/more-options menu (including Obsidian 1.16+ Mobile Native Interface
+   * iOS/Android menus that do not render HTML `.menu` DOM nodes) while in Live Reading:
+   * - Marks the Reading ("阅读" / "Read") toggle item with a native checkmark (`setChecked(true)`).
+   * - Hooks its click handler to exit Live Reading cleanly back to Editing mode (Alt+Click on
+   *   desktop still opens Native Reading View).
+   * - Ensures Source mode ("源码模式") exits Live Reading cleanly into Source mode.
+   */
+  private handleInterceptedOnPaneMenu(
+    origOnPaneMenu: (this: MarkdownView, menu: Menu, source: string) => void,
+    view: MarkdownView,
+    menu: Menu,
+    source: string
+  ): void {
+    if (!this.isLeafActive(view.leaf) || !menu || typeof menu.addItem !== "function") {
+      origOnPaneMenu.call(view, menu, source);
+      return;
+    }
+
+    const restoreMenu = this.wrapPaneMenuAddItem(menu, view);
+    try {
+      origOnPaneMenu.call(view, menu, source);
+    } finally {
+      restoreMenu();
+    }
+  }
+
+  private wrapPaneMenuAddItem(menu: Menu, view: MarkdownView): () => void {
+    const origAddItem = getPrototypeMethod(menu, "addItem") as
+      | ((this: Menu, cb: (item: MenuItem) => unknown) => Menu)
+      | undefined;
+    if (!origAddItem) return () => {};
+    const hadOwnAddItem = Object.prototype.hasOwnProperty.call(menu, "addItem");
+    const subRestores: Array<() => void> = [];
+    let matchedReading = false;
+    let matchedSource = false;
+    let matchedEdit = false;
+
+    menu.addItem = (cb: (item: MenuItem) => unknown): Menu => {
+      return origAddItem.call(menu, (item: MenuItem) => {
+        let iconName = "";
+        let sectionName = "";
+        let wasChecked = false;
+        let origClickCb: ((evt: MouseEvent | KeyboardEvent) => unknown) | null = null;
+
+        const origSetIcon = getPrototypeMethod(item, "setIcon") as
+          | ((this: MenuItem, icon: string | null) => MenuItem)
+          | undefined;
+        const origSetSection = getPrototypeMethod(item, "setSection") as
+          | ((this: MenuItem, section: string) => MenuItem)
+          | undefined;
+        const origSetChecked = getPrototypeMethod(item, "setChecked") as
+          | ((this: MenuItem, checked: boolean | null) => MenuItem)
+          | undefined;
+        const origOnClick = getPrototypeMethod(item, "onClick") as
+          | ((this: MenuItem, clickCb: (evt: MouseEvent | KeyboardEvent) => unknown) => MenuItem)
+          | undefined;
+        const origSetSubmenu = getPrototypeMethod(item, "setSubmenu") as
+          | ((this: MenuItem) => Menu)
+          | undefined;
+
+        const ownSetIcon = Object.prototype.hasOwnProperty.call(item, "setIcon");
+        const ownSetSection = Object.prototype.hasOwnProperty.call(item, "setSection");
+        const ownSetChecked = Object.prototype.hasOwnProperty.call(item, "setChecked");
+        const ownOnClick = Object.prototype.hasOwnProperty.call(item, "onClick");
+        const ownSetSubmenu = Object.prototype.hasOwnProperty.call(item, "setSubmenu");
+
+        if (origSetIcon) {
+          item.setIcon = (icon: string | null): MenuItem => {
+            if (typeof icon === "string") iconName = icon;
+            return origSetIcon.call(item, icon);
+          };
+        }
+        if (origSetSection) {
+          item.setSection = (section: string): MenuItem => {
+            sectionName = section;
+            return origSetSection.call(item, section);
+          };
+        }
+        if (origSetChecked) {
+          item.setChecked = (checked: boolean | null): MenuItem => {
+            wasChecked = Boolean(checked);
+            return origSetChecked.call(item, checked);
+          };
+        }
+        if (origOnClick) {
+          item.onClick = (clickCb: (evt: MouseEvent | KeyboardEvent) => unknown): MenuItem => {
+            origClickCb = clickCb;
+            return item;
+          };
+        }
+        if (origSetSubmenu) {
+          (item as unknown as { setSubmenu: () => Menu }).setSubmenu = (): Menu => {
+            const sub = origSetSubmenu.call(item);
+            if (sub && typeof sub.addItem === "function") {
+              subRestores.push(this.wrapPaneMenuAddItem(sub, view));
+            }
+            return sub;
+          };
+        }
+
+        try {
+          cb(item);
+        } finally {
+          if (origSetIcon) restorePatchedMethod(item, "setIcon", ownSetIcon, origSetIcon);
+          if (origSetSection) restorePatchedMethod(item, "setSection", ownSetSection, origSetSection);
+          if (origSetChecked) restorePatchedMethod(item, "setChecked", ownSetChecked, origSetChecked);
+          if (origOnClick) restorePatchedMethod(item, "onClick", ownOnClick, origOnClick);
+          if (origSetSubmenu) restorePatchedMethod(item, "setSubmenu", ownSetSubmenu, origSetSubmenu);
+        }
+
+        const isReadingIcon =
+          READING_MENU_ICON_NAMES.has(iconName) ||
+          (EYE_MENU_ICON_NAMES.has(iconName) && (sectionName === "" || sectionName === "view" || sectionName === "pane"));
+
+        if (!matchedReading && isReadingIcon) {
+          matchedReading = true;
+          origSetChecked?.call(item, true);
+          origOnClick?.call(item, (evt) => {
+            if (evt && "altKey" in evt && evt.altKey) {
+              void this.openInNativeReadingView(view);
+            } else {
+              void this.toggleLiveReading(view);
+            }
+          });
+        } else if (!matchedSource && SOURCE_MENU_ICON_NAMES.has(iconName)) {
+          matchedSource = true;
+          if (wasChecked) origSetChecked?.call(item, false);
+          origOnClick?.call(item, () => {
+            void this.exitToSourceMode(view);
+          });
+        } else if (!matchedEdit && wasChecked && EDIT_MENU_ICON_NAMES.has(iconName)) {
+          matchedEdit = true;
+          origSetChecked?.call(item, false);
+          origOnClick?.call(item, () => {
+            void this.exitToLivePreview(view);
+          });
+        } else if (origClickCb) {
+          origOnClick?.call(item, origClickCb);
+        }
+      });
+    };
+
+    return () => {
+      restorePatchedMethod(menu, "addItem", hadOwnAddItem, origAddItem);
+      for (let i = 0; i < subRestores.length; i++) subRestores[i]();
     };
   }
 
@@ -565,6 +772,7 @@ export default class LiveReadingPlugin extends Plugin {
     if (this.internalStateUpdateLeaves.has(leaf)) return origSetState.call(view, state, result);
 
     const prevFile = view.file?.path;
+    const isSameFile = !nextState.file || !prevFile || nextState.file === prevFile;
     const wasActive = this.isLeafActive(leaf);
 
     // 1. Intercept Reading Mode (`mode === "preview"`).
@@ -572,6 +780,27 @@ export default class LiveReadingPlugin extends Plugin {
       if (!this.settings.takeOverNativeToggle || this.nativeBypassLeaves.has(leaf)) {
         if (wasActive) this.deactivateLiveReadingOnView(view, false);
         await origSetState.call(view, state, result);
+        this.updateStatusBar();
+        return;
+      }
+
+      // If ALREADY in Live Reading on the same note, a repeat `mode: "preview"` request
+      // (e.g. Obsidian 1.16+ Mobile tapping the native "阅读 / Read" toggle button while
+      // underlying getMode() is "source") toggles cleanly back to Editing mode.
+      if (wasActive && isSameFile) {
+        const shouldRestoreSource = this.getOrCreateRecord(leaf).previousSourceMode;
+        if (this.settings.scope === "global") {
+          this.globalReadingActive = false;
+          this.syncGlobalMode(false, leaf);
+        }
+        this.deactivateLiveReadingOnView(view, true);
+        const exitState: MarkdownViewState = {
+          ...nextState,
+          mode: "source",
+          source: shouldRestoreSource,
+        };
+        delete exitState.liveReading;
+        await origSetState.call(view, exitState, result);
         this.updateStatusBar();
         return;
       }
@@ -602,13 +831,16 @@ export default class LiveReadingPlugin extends Plugin {
 
     if (nextState.mode === "source") this.nativeBypassLeaves.delete(leaf);
 
-    // 2. Explicit switch to Source Mode while in Live Reading (must precede `liveReading: true` restore).
+    // 2. Explicit switch to Source Mode (must precede `liveReading: true` restore).
     if (wasActive && nextState.mode === "source" && nextState.source === true) {
-      if (this.settings.scope === "global") this.globalReadingActive = false;
+      if (this.settings.scope === "global") {
+        this.globalReadingActive = false;
+        this.syncGlobalMode(false, leaf);
+      }
       this.deactivateLiveReadingOnView(view, true);
-      const sourceState: MarkdownViewState = { ...nextState };
-      delete sourceState.liveReading;
-      await origSetState.call(view, sourceState, result);
+      const editState: MarkdownViewState = { ...nextState };
+      delete editState.liveReading;
+      await origSetState.call(view, editState, result);
       this.updateStatusBar();
       return;
     }
